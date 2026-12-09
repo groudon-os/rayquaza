@@ -14,6 +14,8 @@ import "user/lib/system_calls.asm" as usys
 import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/rayquaza/protocol.asm" as proto
+import "user/lib/rayquaza/client.asm" as window
+import "user/lib/rayquaza/runtime.asm" as rt
 
 // ============================================================================
 // Pre-Wired Porygon Handle Slots & Port Correlation Keys
@@ -427,61 +429,35 @@ end
 
 region text, align=16
 
-    // log_bytes(ptr, len) — writes bytes to HANDLE_SERIAL if available
+    // log_bytes(ptr, len) — writes bytes to HANDLE_SERIAL if available via rt.log_bytes
     align 4
     log_bytes:
         do
-            let ptr @ abi.s0, len @ abi.s1
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let t0 @ abi.t0
-            if a0 == 0 then
-                ret
-            end
-            if a1 == 0 then
-                ret
-            end
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, t0 @ abi.t0
             addr @t0, comp
             t0:32 = mem32[t0 + CompositorState.has_serial]
             if t0:32 == 0 then
                 ret
             end
-            frame save abi.lr, abi.s0, abi.s1, align 16
-                ptr := a0
-                len := a1
-                a0 = sc.SYS_STREAM_WRITE
-                movi @a1, HANDLE_SERIAL
-                a2 := ptr
-                a3 := len
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-            end
-            ret
+            a2 := a1
+            a1 := a0
+            movi @a0, HANDLE_SERIAL
+            tail_invoke rt.log_bytes
         end
 
-    // log_cstr(cstr_ptr)
+    // log_cstr(cstr_ptr) — writes NUL-terminated string to HANDLE_SERIAL via rt.log_cstr
     align 4
     log_cstr:
         do
             let a0 @ abi.arg0, a1 @ abi.arg1, t0 @ abi.t0
-            if a0 == 0 then
+            addr @t0, comp
+            t0:32 = mem32[t0 + CompositorState.has_serial]
+            if t0:32 == 0 then
                 ret
             end
-            a1 = 0
-            while a1 <u 256 do
-                t0 = mem8[a0 + a1]
-                if t0 == 0 then
-                    break
-                end
-                a1 += 1
-            end
-            if a1 == 0 then
-                ret
-            end
-            frame save abi.lr, align 16
-                invoke log_bytes
-            end
-            ret
+            a1 := a0
+            movi @a0, HANDLE_SERIAL
+            tail_invoke rt.log_cstr
         end
 
     // log_u64_dec(val)
@@ -811,7 +787,8 @@ region text, align=16
         end
 
     // send_channel_bytes_handle(chan_h, bytes_ptr, bytes_len, opt_move_handle) -> err
-    // Moves optional capability handle (if non-zero) atomically via GRANT_MOVE.
+    // Moves optional capability handle (if non-zero) atomically via GRANT_MOVE with RIGHT_ALL;
+    // delegates byte-only sends directly to window.send_raw.
     align 4
     send_channel_bytes_handle:
         do
@@ -822,30 +799,27 @@ region text, align=16
                 r0 = err.ERR_BAD_HANDLE
                 ret
             end
+            if a3 == 0 then
+                tail_invoke window.send_raw
+            end
             frame save abi.lr, abi.s0, locals(desc: u8[ipc.ChanMsgDesc.SIZE], grant: u8[st.HandleGrant.SIZE]), align 16
                 chan := a0
                 addr_stack @t0, frame.desc
                 mem64[t0 + ipc.ChanMsgDesc.bytes_ptr] = a1
                 mem32[t0 + ipc.ChanMsgDesc.bytes_len] = a2:32
-                if a3 ~= 0 then
-                    addr_stack @a0, frame.grant
-                    mem64[a0 + st.HandleGrant.src_handle] = a3
-                    t1 = 0
-                    mem32[a0 + st.HandleGrant.dst_slot] = t1:32
-                    movi @t1, typ.RIGHT_ALL
-                    mem32[a0 + st.HandleGrant.rights_mask] = t1:32
-                    t1 = st.GRANT_MOVE
-                    mem32[a0 + st.HandleGrant.flags] = t1:32
-                    t1 = 0
-                    mem32[a0 + st.HandleGrant.pad] = t1:32
-                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = a0
-                    t1 = 1
-                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = t1:32
-                else
-                    t1 = 0
-                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = t1
-                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = t1:32
-                end
+                addr_stack @a0, frame.grant
+                mem64[a0 + st.HandleGrant.src_handle] = a3
+                t1 = 0
+                mem32[a0 + st.HandleGrant.dst_slot] = t1:32
+                movi @t1, typ.RIGHT_ALL
+                mem32[a0 + st.HandleGrant.rights_mask] = t1:32
+                t1 = st.GRANT_MOVE
+                mem32[a0 + st.HandleGrant.flags] = t1:32
+                t1 = 0
+                mem32[a0 + st.HandleGrant.pad] = t1:32
+                mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = a0
+                t1 = 1
+                mem32[t0 + ipc.ChanMsgDesc.handles_len] = t1:32
                 t1 = 0
                 mem32[t0 + ipc.ChanMsgDesc.flags] = t1:32
                 mem32[t0 + ipc.ChanMsgDesc.pad] = t1:32
@@ -866,9 +840,13 @@ region text, align=16
     align 4
     send_channel_bytes:
         do
-            let a3 @ abi.arg3
+            let a0 @ abi.arg0, a3 @ abi.arg3, r0 @ abi.ret0
+            if a0 == 0 then
+                r0 = err.ERR_BAD_HANDLE
+                ret
+            end
             a3 = 0
-            tail_invoke send_channel_bytes_handle
+            tail_invoke window.send_raw
         end
 
     // close_drag_handle() — closes any active unconsumed drag capability handle cleanly
@@ -988,25 +966,12 @@ region text, align=16
     align 4
     send_header:
         do
-            let chan @ abi.s0
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
-            let t0 @ abi.t0, t1 @ abi.t1
-            frame save abi.lr, abi.s0, locals(hdr: u8[proto.Header.SIZE]), align 16
-                chan := a0
-                addr_stack @t0, frame.hdr
-                mem16[t0 + proto.Header.kind] = a1
-                t1 = 0
-                mem16[t0 + proto.Header.flags] = t1
-                t1 = proto.Header.SIZE
-                mem32[t0 + proto.Header.size] = t1:32
-                mem32[t0 + proto.Header.serial] = a2:32
-                mem32[t0 + proto.Header.aux] = a3:32
-                a0 := chan
-                a1 := t0
-                a2 = proto.Header.SIZE
-                invoke send_channel_bytes
+            let a0 @ abi.arg0, r0 @ abi.ret0
+            if a0 == 0 then
+                r0 = err.ERR_BAD_HANDLE
+                ret
             end
-            ret
+            tail_invoke window.send_header
         end
 
     // send_configure(slot_ptr) — computes exact native_width/height and sends EVENT_CONFIGURED
@@ -1218,34 +1183,7 @@ region text, align=16
     align 4
     unmap_and_close_vmo:
         do
-            let vh @ abi.s0, va @ abi.s1, bytes @ abi.s2
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
-                vh := a0
-                va := a1
-                bytes := a2
-                if va ~= 0 then
-                    if bytes ~= 0 then
-                        a0 = sc.SYS_VM_UNMAP
-                        movi @a1, HANDLE_SELF_SPACE
-                        a2 := va
-                        a3 := bytes
-                        a4 = 0
-                        a5 = 0
-                        invoke usys.u_syscall5
-                    end
-                end
-                if vh ~= 0 then
-                    a0 = sc.SYS_HANDLE_CLOSE
-                    a1 := vh
-                    a2 = 0
-                    a3 = 0
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                end
-            end
-            ret
+            tail_invoke rt.free_vmo
         end
 
     // cleanup_surface(slot_idx) — frees active+pending VMOs, closes channel, resets slot & updates focus/work area

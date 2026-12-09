@@ -5,21 +5,9 @@
 // Reuses `std/toml.asm` exclusively for all TOML parsing (`app.toml` and `/settings/desktop.toml`).
 
 import "std/toml.asm" as toml
-import "src/l0_abi/sys_types.asm" as st
 import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/math.asm" as math
 import "user/lib/rayquaza/protocol.asm" as proto
-
-extern "asm" function _math_udiv64(num: u64, den: u64): u64
-
-asm [=[
-contract _math_udiv64
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-]=]
 
 // ============================================================================
 // Constants & Structs
@@ -63,24 +51,11 @@ export struct DesktopConfig
     _pad:                u32
 end
 
-export struct GrdSlice
-    data_off:  u64
-    data_size: u64
-end
-
 // ============================================================================
 // Implementation
 // ============================================================================
 
 region text
-
-    asm [=[
-align 4
-_math_udiv64:
-    do
-        tail_invoke math.divide_unsigned_64
-    end
-]=]
 
     function to_lower(c: u8): u8
         if c >= 65 and c <= 90 then
@@ -93,12 +68,10 @@ _math_udiv64:
         if alen ~= blen then
             return false
         end
-        local i: u64 = 0
-        while i < alen do
+        for i in 0 ..< alen do
             if a[i] ~= b[i] then
                 return false
             end
-            i += 1
         end
         return true
     end
@@ -107,12 +80,10 @@ _math_udiv64:
         if alen ~= blen then
             return false
         end
-        local i: u64 = 0
-        while i < alen do
+        for i in 0 ..< alen do
             if to_lower(a[i]) ~= to_lower(b[i]) then
                 return false
             end
-            i += 1
         end
         return true
     end
@@ -121,10 +92,8 @@ _math_udiv64:
         if cap == 0 then return 0 end
         local n: u64 = len
         if n >= cap then n = cap - 1 end
-        local i: u64 = 0
-        while i < n do
+        for i in 0 ..< n do
             dst[i] = src[i]
-            i += 1
         end
         dst[n] = 0
         return n as u32
@@ -149,7 +118,7 @@ _math_udiv64:
             n = 1
         else
             while v > 0 and n < 12 do
-                local q: u64 = _math_udiv64(v, 10)
+                local q: u64 = math.divide_unsigned_64(v, 10)
                 local rem: u64 = v - q * 10
                 tmp[n] = (48 + rem) as u8
                 n += 1
@@ -183,7 +152,6 @@ _math_udiv64:
         return cur
     end
 
-    // Checks whether line starting at `line_start` begins with key "permissions" (ignoring leading spaces)
     function line_is_permissions_key(src: *const u8, len: u64, line_start: u64): bool
         local p: u64 = line_start
         while p < len and (src[p] == 32 or src[p] == 9) do
@@ -211,7 +179,6 @@ _math_udiv64:
     end
 
     // Parses inline TOML string array `["a", "b"]` starting at '[' when std/toml.asm pauses on array value.
-    // Returns updated parser pos after closing ']' and EOL.
     function parse_perm_array(src: *const u8, len: u64, start_pos: u64, out_mask: *u32): u64
         local p: u64 = start_pos
         if p >= len or src[p] ~= 91 then    // '['
@@ -291,13 +258,13 @@ _math_udiv64:
 
         while true do
             local kind: i64 = toml.next(&p, &ev)
-            if kind == toml.TOML_EOF then
+            match kind
+            when toml.TOML_EOF then
                 break
-            elseif kind == toml.TOML_ERR then
-                // Gracefully skip unrecognized line (e.g. future array keys) and continue
+            when toml.TOML_ERR then
                 if p.pos >= len then break end
                 p.pos = skip_to_eol(src, len, p.pos)
-            elseif kind == toml.TOML_KV_STR then
+            when toml.TOML_KV_STR then
                 local kp: *const u8 = ev.key_ptr as *const u8
                 local kl: u64 = ev.key_len
                 local vp: *const u8 = ev.val_ptr as *const u8
@@ -315,7 +282,7 @@ _math_udiv64:
                         cfg.accent = ac
                     end
                 end
-            elseif kind == toml.TOML_KV_BOOL then
+            when toml.TOML_KV_BOOL then
                 local kp: *const u8 = ev.key_ptr as *const u8
                 local kl: u64 = ev.key_len
                 local bv: u32 = 0
@@ -331,7 +298,7 @@ _math_udiv64:
                 elseif streq(kp, kl, "night_light", 11) then
                     if bv ~= 0 then cfg.night_light = 50 else cfg.night_light = 0 end
                 end
-            elseif kind == toml.TOML_KV_INT then
+            when toml.TOML_KV_INT then
                 local kp: *const u8 = ev.key_ptr as *const u8
                 local kl: u64 = ev.key_len
                 if streq(kp, kl, "theme", 5) then
@@ -468,23 +435,15 @@ _math_udiv64:
         end
         pos = append_str(dst, cap, pos, "\"\naccent = \"", 12)
 
-        local ac: u32 = cfg.accent
-        if ac == (color.ACCENT_PURPLE as u32) then
-            pos = append_str(dst, cap, pos, "purple", 6)
-        elseif ac == (color.ACCENT_PINK as u32) then
-            pos = append_str(dst, cap, pos, "pink", 4)
-        elseif ac == (color.ACCENT_RED as u32) then
-            pos = append_str(dst, cap, pos, "red", 3)
-        elseif ac == (color.ACCENT_ORANGE as u32) then
-            pos = append_str(dst, cap, pos, "orange", 6)
-        elseif ac == (color.ACCENT_YELLOW as u32) then
-            pos = append_str(dst, cap, pos, "yellow", 6)
-        elseif ac == (color.ACCENT_GREEN as u32) then
-            pos = append_str(dst, cap, pos, "green", 5)
-        elseif ac == (color.ACCENT_GRAPHITE as u32) then
-            pos = append_str(dst, cap, pos, "graphite", 8)
-        else
-            pos = append_str(dst, cap, pos, "blue", 4)
+        match cfg.accent
+        when color.ACCENT_PURPLE then pos = append_str(dst, cap, pos, "purple", 6)
+        when color.ACCENT_PINK then pos = append_str(dst, cap, pos, "pink", 4)
+        when color.ACCENT_RED then pos = append_str(dst, cap, pos, "red", 3)
+        when color.ACCENT_ORANGE then pos = append_str(dst, cap, pos, "orange", 6)
+        when color.ACCENT_YELLOW then pos = append_str(dst, cap, pos, "yellow", 6)
+        when color.ACCENT_GREEN then pos = append_str(dst, cap, pos, "green", 5)
+        when color.ACCENT_GRAPHITE then pos = append_str(dst, cap, pos, "graphite", 8)
+        else pos = append_str(dst, cap, pos, "blue", 4)
         end
 
         pos = append_str(dst, cap, pos, "\"\nscale = ", 10)
@@ -526,7 +485,6 @@ _math_udiv64:
     end
 
     function resolve_canonical_icon(out: *AppManifest)
-        // If app.toml gave a real icons.gvp name (not empty and not *.gvec), preserve it
         if out.icon_len > 0 and not ends_with_ci(&out.icon[0], out.icon_len as u64, ".gvec", 5) then
             return
         end
@@ -592,7 +550,6 @@ _math_udiv64:
         toml.init(&p, src, len as usize)
 
         while true do
-            // Skip leading whitespace/comments to locate the real start of the next line
             local scan: u64 = p.pos
             while scan < len do
                 local c: u8 = src[scan]
@@ -607,9 +564,10 @@ _math_udiv64:
             local line_start: u64 = scan
 
             local kind: i64 = toml.next(&p, &ev)
-            if kind == toml.TOML_EOF then
+            match kind
+            when toml.TOML_EOF then
                 break
-            elseif kind == toml.TOML_ERR then
+            when toml.TOML_ERR then
                 if p.pos >= len then break end
                 if src[p.pos] == 91 and line_is_permissions_key(src, len, line_start) then
                     local mask: u32 = out.permissions
@@ -618,7 +576,7 @@ _math_udiv64:
                 else
                     p.pos = skip_to_eol(src, len, p.pos)
                 end
-            elseif kind == toml.TOML_KV_STR then
+            when toml.TOML_KV_STR then
                 local kp: *const u8 = ev.key_ptr as *const u8
                 local kl: u64 = ev.key_len
                 local vp: *const u8 = ev.val_ptr as *const u8
@@ -649,7 +607,6 @@ _math_udiv64:
         if out.runtime == RUNTIME_INVALID then
             return 0
         end
-        // Supply canonical default entry filename, category & icon if omitted
         if out.entry_len == 0 then
             if out.runtime == RUNTIME_GEX then
                 out.entry_len = copy_str(&out.entry[0], 32, "main.gex", 8)
@@ -730,44 +687,8 @@ _math_udiv64:
     end
 
     // ========================================================================
-    // 3. GRD1 Archive Lookup & Safe Path Normalization
+    // 3. Safe Path Normalization
     // ========================================================================
-
-    export function grd1_find(archive: *const u8, archive_len: u64, name: *const u8, name_len: u64, out: *GrdSlice): u32
-        out.data_off = 0
-        out.data_size = 0
-        if (archive as u64) == 0 or archive_len < 32 or name_len == 0 or name_len >= 32 then
-            return 0
-        end
-        local hdr: *const st.Grd1Header = archive as *const st.Grd1Header
-        if hdr.magic ~= (st.GRD1_MAGIC as u32) then
-            return 0
-        end
-        local cnt: u32 = hdr.entry_count
-        local i: u32 = 0
-        while i < cnt do
-            local eoff: u64 = 32 + (i as u64) * 48
-            if eoff + 48 > archive_len then
-                break
-            end
-            local ent: *const st.Grd1Entry = (((archive as u64) + eoff) as *const st.Grd1Entry)
-            // Compute NUL-terminated length of ent.name[0..32)
-            local elen: u64 = 0
-            while elen < 32 and ent.name[elen] ~= 0 do
-                elen += 1
-            end
-            if streq(&ent.name[0], elen, name, name_len) then
-                if ent.data_off <= archive_len and ent.data_size <= (archive_len - ent.data_off) then
-                    out.data_off = ent.data_off
-                    out.data_size = ent.data_size
-                    return 1
-                end
-                return 0
-            end
-            i += 1
-        end
-        return 0
-    end
 
     // Normalizes requested app path (e.g. "/apps/Showcase.app" -> rel="apps/Showcase.app", base="Showcase.app").
     // Rejects empty paths, backslashes, and ".." traversal. Returns (base_len << 32) | rel_len, or 0 on error.
@@ -794,8 +715,7 @@ _math_udiv64:
         // Validate characters & reject ".." path traversal
         local last_slash: u64 = start
         local has_slash: bool = false
-        local i: u64 = start
-        while i < end_p do
+        for i in start ..< end_p do
             local c: u8 = in_ptr[i]
             if c == 92 or c < 32 then   // '\\' or control char
                 return 0
@@ -807,7 +727,6 @@ _math_udiv64:
                 last_slash = i + 1
                 has_slash = true
             end
-            i += 1
         end
 
         local rel_n: u32 = copy_str(out_rel, rel_cap, &in_ptr[start], rlen)

@@ -31,12 +31,17 @@ import "l0/dev_types.asm" as devt
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
 import "std/mem.asm" as mem
+import "std/str.asm" as str
 import "std/abi/gex.asm" as gex_abi
 import "std/toml.asm" as toml
 import "user/lib/system_calls.asm" as usys
+import "user/lib/grd1.asm" as grd1
+import "user/lib/storage.asm" as storage
 import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/rayquaza/protocol.asm" as proto
+import "user/lib/rayquaza/client.asm" as window
+import "user/lib/rayquaza/runtime.asm" as rt
 import "user/rayquaza/session/session_core.asm" as core
 
 export _start
@@ -69,14 +74,6 @@ contract close_if_nonzero
     stack_net 0
 end
 
-contract unmap_and_close
-    inputs    abi.arg0, abi.arg1, abi.arg2
-    outputs   none
-    clobbers  abi.volatile_gp, flags
-    stack_max 192
-    stack_net 0
-end
-
 contract scale_quota
     inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   abi.ret0
@@ -93,19 +90,11 @@ contract create_bounded_job
     stack_net 0
 end
 
-contract send_chan_msg
+contract send_chan_move
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
-    stack_max 128
-    stack_net 0
-end
-
-contract recv_chan_msg
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
-    outputs   abi.ret0, abi.ret1
-    clobbers  abi.volatile_gp, flags
-    stack_max 128
+    stack_max 256
     stack_net 0
 end
 
@@ -113,7 +102,7 @@ contract register_porygon_client
     inputs    abi.arg0
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
-    stack_max 192
+    stack_max 320
     stack_net 0
 end
 
@@ -121,7 +110,7 @@ contract create_vmo_from_bytes
     inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
-    stack_max 256
+    stack_max 384
     stack_net 0
 end
 
@@ -129,7 +118,7 @@ contract load_vmo_from_grd
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
-    stack_max 384
+    stack_max 512
     stack_net 0
 end
 
@@ -141,19 +130,11 @@ contract load_gfs_file_vmo
     stack_net 0
 end
 
-contract map_grd1_vmo
-    inputs    abi.arg0
-    outputs   abi.ret0, abi.ret1
-    clobbers  abi.volatile_gp, flags
-    stack_max 128
-    stack_net 0
-end
-
 contract send_appearance_to_porygon
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 192
+    stack_max 384
     stack_net 0
 end
 
@@ -161,7 +142,7 @@ contract send_prefs_to_all
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 256
+    stack_max 384
     stack_net 0
 end
 
@@ -181,19 +162,11 @@ contract load_desktop_toml
     stack_net 0
 end
 
-contract gfs_commit_and_wait
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_max 128
-    stack_net 0
-end
-
 contract persist_desktop_toml
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 384
+    stack_max 512
     stack_net 0
 end
 
@@ -257,7 +230,7 @@ contract handle_porygon_messages
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 256
+    stack_max 384
     stack_net 0
 end
 
@@ -265,7 +238,7 @@ contract shutdown_session
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 256
+    stack_max 384
     stack_net 0
 end
 
@@ -394,7 +367,8 @@ region bss, write, nobits, align=16
     sst:            reserve u8[SessionState.SIZE]
     desktop_cfg:    reserve u8[core.DesktopConfig.SIZE]
     manifest_buf:   reserve u8[core.AppManifest.SIZE]
-    grd_slice:      reserve u8[core.GrdSlice.SIZE]
+    grd_out_ptr:    reserve u64
+    grd_out_len:    reserve u64
     app_jobs:       reserve u64[MAX_APP_JOBS]
     app_procs:      reserve u64[MAX_APP_JOBS]
     settings_chans: reserve u64[MAX_SETTINGS_CHANS]
@@ -407,7 +381,6 @@ region bss, write, nobits, align=16
     chan_grant:     reserve u8[st.HandleGrant.SIZE]
     fstat_buf:      reserve u8[devt.FileStat.SIZE]
     txop_buf:       reserve u8[devt.FsTxOp.SIZE]
-    fs_ev_buf:      reserve u8[ipc.PortEvent.SIZE]
     toml_out_buf:   reserve u8[512]
 
     dir_entries_buf: reserve u8[32 * devt.DirEntry.SIZE]
@@ -428,49 +401,35 @@ end
 
 region text, exec, align=16
 
-    // log_bytes(ptr, len) — writes to optional HANDLE_SERIAL (Slot 9)
+    // log_bytes(ptr, len) — writes to optional HANDLE_SERIAL (Slot 9) via rt.log_bytes
     align 4
     log_bytes:
         do
-            let p @ abi.s0, n @ abi.s1
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let t0 @ abi.t0
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, t0 @ abi.t0
             addr @t0, sst
             t0:32 = mem32[t0 + SessionState.has_serial]
             if t0:32 == 0 then
                 ret
             end
-            if a1 == 0 then
-                ret
-            end
-            frame save abi.lr, abi.s0, abi.s1, align 16
-                p := a0
-                n := a1
-                a0 = sc.SYS_STREAM_WRITE
-                movi @a1, HANDLE_SERIAL
-                a2 := p
-                a3 := n
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-            end
-            ret
+            a2 := a1
+            a1 := a0
+            movi @a0, HANDLE_SERIAL
+            tail_invoke rt.log_bytes
         end
 
-    // log_cstr(cstr)
+    // log_cstr(cstr) — writes NUL-terminated string to optional HANDLE_SERIAL via rt.log_cstr
     align 4
     log_cstr:
         do
             let a0 @ abi.arg0, a1 @ abi.arg1, t0 @ abi.t0
-            a1 = 0
-            while a1 <u 256 do
-                t0 = mem8[a0 + a1]
-                if t0 == 0 then
-                    break
-                end
-                a1 += 1
+            addr @t0, sst
+            t0:32 = mem32[t0 + SessionState.has_serial]
+            if t0:32 == 0 then
+                ret
             end
-            tail_invoke log_bytes
+            a1 := a0
+            movi @a0, HANDLE_SERIAL
+            tail_invoke rt.log_cstr
         end
 
     // close_if_nonzero(handle)
@@ -489,33 +448,6 @@ region text, exec, align=16
                 a4 = 0
                 a5 = 0
                 invoke usys.u_syscall5
-            end
-            ret
-        end
-
-    // unmap_and_close(vmo_h, va, bytes)
-    align 4
-    unmap_and_close:
-        do
-            let vh @ abi.s0, va @ abi.s1, nb @ abi.s2
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
-                vh := a0
-                va := a1
-                nb := a2
-                if va ~= 0 then
-                    if nb ~= 0 then
-                        a0 = sc.SYS_VM_UNMAP
-                        movi @a1, HANDLE_SELF_SPACE
-                        a2 := va
-                        a3 := nb
-                        a4 = 0
-                        a5 = 0
-                        invoke usys.u_syscall5
-                    end
-                end
-                a0 := vh
-                invoke close_if_nonzero
             end
             ret
         end
@@ -591,9 +523,11 @@ region text, exec, align=16
             ret
         end
 
-    // send_chan_msg(chan_h, bytes_ptr, bytes_len, opt_move_handle) -> ret0 = err
+    // send_chan_move(chan_h, bytes_ptr, bytes_len, opt_move_handle) -> ret0 = err
+    // Moves optional capability handle atomically with RIGHT_ALL via GRANT_MOVE;
+    // delegates byte-only sends directly to window.send_raw.
     align 4
-    send_chan_msg:
+    send_chan_move:
         do
             let chan @ abi.s0, msg_p @ abi.s1, msg_len @ abi.s2, move_h @ abi.s3
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
@@ -601,6 +535,9 @@ region text, exec, align=16
             if a0 == 0 then
                 r0 = err.ERR_BAD_HANDLE
                 ret
+            end
+            if a3 == 0 then
+                tail_invoke window.send_raw
             end
             frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
                 chan := a0
@@ -611,25 +548,19 @@ region text, exec, align=16
                 addr @t0, chan_desc
                 mem64[t0 + ipc.ChanMsgDesc.bytes_ptr] = msg_p
                 mem32[t0 + ipc.ChanMsgDesc.bytes_len] = msg_len:32
-                if move_h ~= 0 then
-                    addr @t1, chan_grant
-                    mem64[t1 + st.HandleGrant.src_handle] = move_h
-                    a0 = 0
-                    mem32[t1 + st.HandleGrant.dst_slot] = a0:32
-                    movi @a0, typ.RIGHT_ALL
-                    mem32[t1 + st.HandleGrant.rights_mask] = a0:32
-                    a0 = st.GRANT_MOVE
-                    mem32[t1 + st.HandleGrant.flags] = a0:32
-                    a0 = 0
-                    mem32[t1 + st.HandleGrant.pad] = a0:32
-                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = t1
-                    a0 = 1
-                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = a0:32
-                else
-                    a0 = 0
-                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = a0
-                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = a0:32
-                end
+                addr @t1, chan_grant
+                mem64[t1 + st.HandleGrant.src_handle] = move_h
+                a0 = 0
+                mem32[t1 + st.HandleGrant.dst_slot] = a0:32
+                movi @a0, typ.RIGHT_ALL
+                mem32[t1 + st.HandleGrant.rights_mask] = a0:32
+                a0 = st.GRANT_MOVE
+                mem32[t1 + st.HandleGrant.flags] = a0:32
+                a0 = 0
+                mem32[t1 + st.HandleGrant.pad] = a0:32
+                mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = t1
+                a0 = 1
+                mem32[t0 + ipc.ChanMsgDesc.handles_len] = a0:32
                 a0 = 0
                 mem32[t0 + ipc.ChanMsgDesc.flags] = a0:32
                 mem32[t0 + ipc.ChanMsgDesc.pad] = a0:32
@@ -642,50 +573,6 @@ region text, exec, align=16
                 a5 = 0
                 invoke usys.u_syscall5
                 r0 := r1
-            end
-            ret
-        end
-
-    // recv_chan_msg(chan_h, out_ptr, out_cap, out_h_ptr) -> (ret0 = bytes_read, ret1 = err)
-    align 4
-    recv_chan_msg:
-        do
-            let chan @ abi.s0, out_p @ abi.s1, out_cap @ abi.s2, h_ptr @ abi.s3
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
-                chan := a0
-                out_p := a1
-                out_cap := a2
-                h_ptr := a3
-
-                addr @t0, chan_desc
-                mem64[t0 + ipc.ChanMsgDesc.bytes_ptr] = out_p
-                mem32[t0 + ipc.ChanMsgDesc.bytes_len] = out_cap:32
-                if h_ptr ~= 0 then
-                    a0 = 0
-                    mem64[h_ptr] = a0
-                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = h_ptr
-                    a0 = 1
-                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = a0:32
-                else
-                    a0 = 0
-                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = a0
-                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = a0:32
-                end
-                a0 = 0
-                mem32[t0 + ipc.ChanMsgDesc.flags] = a0:32
-                mem32[t0 + ipc.ChanMsgDesc.pad] = a0:32
-
-                a0 = sc.SYS_CHAN_RECV
-                a1 := chan
-                addr @a2, chan_desc
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                movi @t0, 0xFFFFFFFF
-                r0 &= t0
             end
             ret
         end
@@ -715,7 +602,7 @@ region text, exec, align=16
                 a1 := t0
                 a2 = proto.Header.SIZE
                 a3 := end_h
-                invoke send_chan_msg
+                invoke send_chan_move
             end
             ret
         end
@@ -743,7 +630,6 @@ region text, exec, align=16
                 dst_va = 0
 
                 if do_seal ~= 0 then
-                    // Validate GEX1 magic & minimum header size before allocating exec VMO
                     if src_l <u gex_abi.GexHeader.SIZE then
                         goto .fail
                     end
@@ -759,31 +645,14 @@ region text, exec, align=16
                 movi @t0, typ.PAGE_MASK
                 psz &= t0
 
-                a0 = sc.SYS_VMOBJ_CREATE
-                movi @a1, HANDLE_SELF_JOB
-                a2 := psz
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    goto .fail
-                end
-                vh := r0
-
-                movi @a0, HANDLE_SELF_SPACE
-                a1 = 0
-                a2 := vh
-                a3 = 0
-                a4 := psz
-                a5 = mm.VM_PROT_READ | mm.VM_PROT_WRITE
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
+                a0 := psz
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
                     goto .fail
                 end
                 dst_va := r0
+                vh := r1
 
-                // Copy bytes into newly mapped VMO
                 a0 := dst_va
                 a1 := src_p
                 a2 := src_l
@@ -817,7 +686,7 @@ region text, exec, align=16
                 a0 := vh
                 a1 := dst_va
                 a2 := psz
-                invoke unmap_and_close
+                invoke rt.free_vmo
                 r0 = 0
             .done:
             end
@@ -829,7 +698,7 @@ region text, exec, align=16
     load_vmo_from_grd:
         do
             let ava @ abi.s0, alen @ abi.s1, seal @ abi.s2
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, t0 @ abi.t0
             if a0 == 0 then
                 r0 = 0
@@ -840,7 +709,6 @@ region text, exec, align=16
                 alen := a1
                 seal := a3
 
-                // Compute C-string length of a2
                 a3 = 0
                 while a3 <u 32 do
                     t0 = mem8[a2 + a3]
@@ -852,16 +720,17 @@ region text, exec, align=16
 
                 a0 := ava
                 a1 := alen
-                addr @a4, grd_slice
-                invoke core.grd1_find
+                addr @a4, grd_out_ptr
+                addr @a5, grd_out_len
+                invoke grd1.find
                 if r0 == 0 then
                     r0 = 0
                     goto .done
                 end
-                addr @t0, grd_slice
-                a0 = mem64[t0 + core.GrdSlice.data_off]
-                a0 += ava
-                a1 = mem64[t0 + core.GrdSlice.data_size]
+                addr @t0, grd_out_ptr
+                a0 = mem64[t0]
+                addr @t0, grd_out_len
+                a1 = mem64[t0]
                 a2 := seal
                 invoke create_vmo_from_bytes
             .done:
@@ -941,108 +810,22 @@ region text, exec, align=16
             ret
         end
 
-    // map_grd1_vmo(vmo_h) -> (ret0 = va, ret1 = total_bytes)
-    align 4
-    map_grd1_vmo:
-        do
-            let vh @ abi.s0, va0 @ abi.s1, tot @ abi.s2
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
-                vh := a0
-                movi @a0, HANDLE_SELF_SPACE
-                a1 = 0
-                a2 := vh
-                a3 = 0
-                movi @a4, typ.PAGE_SIZE
-                a5 = mm.VM_PROT_READ
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
-                    goto .fail
-                end
-                va0 := r0
-
-                t0:32 = mem32[va0 + st.Grd1Header.magic]
-                movi @t1, st.GRD1_MAGIC
-                if t0:32 ~= t1:32 then
-                    a0 = sc.SYS_VM_UNMAP
-                    movi @a1, HANDLE_SELF_SPACE
-                    a2 := va0
-                    movi @a3, typ.PAGE_SIZE
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                    goto .fail
-                end
-                tot = mem64[va0 + st.Grd1Header.total_bytes]
-                a0 = sc.SYS_VM_UNMAP
-                movi @a1, HANDLE_SELF_SPACE
-                a2 := va0
-                movi @a3, typ.PAGE_SIZE
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-
-                if tot <u 32 then
-                    goto .fail
-                end
-                a4 := tot
-                a4 += 4095
-                movi @t0, typ.PAGE_MASK
-                a4 &= t0
-                movi @a0, HANDLE_SELF_SPACE
-                a1 = 0
-                a2 := vh
-                a3 = 0
-                a5 = mm.VM_PROT_READ
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
-                    goto .fail
-                end
-                r1 := tot
-                goto .done
-            .fail:
-                r0 = 0
-                r1 = 0
-            .done:
-            end
-            ret
-        end
-
-    // send_appearance_to_porygon() — sends desktop_cfg as SHELL_SET_APPEARANCE
+    // send_appearance_to_porygon() — sends desktop_cfg as SHELL_SET_APPEARANCE via window.send_appearance
     align 4
     send_appearance_to_porygon:
         do
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
             let t0 @ abi.t0, t1 @ abi.t1
-            frame save abi.lr, align 16
-                addr @t0, tx_msg_buf
-                t1 = proto.SHELL_SET_APPEARANCE
-                mem16[t0 + proto.Header.kind] = t1
-                t1 = 0
-                mem16[t0 + proto.Header.flags] = t1
-                t1 = proto.AppearanceRequest.SIZE
-                mem32[t0 + proto.Header.size] = t1:32
-                t1 = 0
-                mem32[t0 + proto.Header.serial] = t1:32
-                mem32[t0 + proto.Header.aux] = t1:32
-
-                addr @a1, desktop_cfg
-                t1:32 = mem32[a1 + core.DesktopConfig.theme]
-                mem32[t0 + proto.AppearanceRequest.theme] = t1:32
-                t1:32 = mem32[a1 + core.DesktopConfig.accent]
-                mem32[t0 + proto.AppearanceRequest.accent] = t1:32
-                t1:32 = mem32[a1 + core.DesktopConfig.scale_q16]
-                mem32[t0 + proto.AppearanceRequest.scale_q16] = t1:32
-
-                addr @t1, sst
-                a0 = mem64[t1 + SessionState.porygon_ctl]
-                a1 := t0
-                a2 = proto.AppearanceRequest.SIZE
-                a3 = 0
-                invoke send_chan_msg
+            addr @t1, sst
+            a0 = mem64[t1 + SessionState.porygon_ctl]
+            if a0 == 0 then
+                ret
             end
-            ret
+            addr @t0, desktop_cfg
+            a1:32 = mem32[t0 + core.DesktopConfig.theme]
+            a2:32 = mem32[t0 + core.DesktopConfig.accent]
+            a3:32 = mem32[t0 + core.DesktopConfig.scale_q16]
+            tail_invoke window.send_appearance
         end
 
     // send_prefs_to_all() — sends desktop_cfg as SHELL_SET_PREFS to Porygon, Wingull, Pelipper & all active settings_chans
@@ -1063,7 +846,7 @@ region text, exec, align=16
                     addr @a1, tx_msg_buf
                     a2 = proto.PrefsRequest.SIZE
                     a3 = 0
-                    invoke send_chan_msg
+                    invoke window.send_raw
                 end
 
                 addr @t0, sst
@@ -1072,7 +855,7 @@ region text, exec, align=16
                     addr @a1, tx_msg_buf
                     a2 = proto.PrefsRequest.SIZE
                     a3 = 0
-                    invoke send_chan_msg
+                    invoke window.send_raw
                 end
 
                 addr @t0, sst
@@ -1081,7 +864,7 @@ region text, exec, align=16
                     addr @a1, tx_msg_buf
                     a2 = proto.PrefsRequest.SIZE
                     a3 = 0
-                    invoke send_chan_msg
+                    invoke window.send_raw
                 end
 
                 i = 0
@@ -1092,7 +875,7 @@ region text, exec, align=16
                         addr @a1, tx_msg_buf
                         a2 = proto.PrefsRequest.SIZE
                         a3 = 0
-                        invoke send_chan_msg
+                        invoke window.send_raw
                     end
                     i += 1
                 end
@@ -1227,7 +1010,10 @@ region text, exec, align=16
                     mem64[stack + frame.bmlen] = t0
 
                     a0 := bvmo
-                    invoke map_grd1_vmo
+                    movi @a1, rt.MAGIC_GRD1
+                    a2 = st.Grd1Header.SIZE
+                    a3 = 0
+                    invoke rt.map_ro_asset_vmo
                     if r0 == 0 then
                         a0 := bvmo
                         invoke close_if_nonzero
@@ -1245,14 +1031,14 @@ region text, exec, align=16
                     a1 := r1
                     addr @a2, str_app_toml
                     a3 = 8
-                    addr @a4, grd_slice
-                    invoke core.grd1_find
+                    addr @a4, grd_out_ptr
+                    addr @a5, grd_out_len
+                    invoke grd1.find
                     if r0 ~= 0 then
-                        addr @t0, grd_slice
-                        a0 = mem64[t0 + core.GrdSlice.data_off]
-                        a1 = mem64[stack + frame.bva]
-                        a0 += a1
-                        a1 = mem64[t0 + core.GrdSlice.data_size]
+                        addr @t0, grd_out_ptr
+                        a0 = mem64[t0]
+                        addr @t0, grd_out_len
+                        a1 = mem64[t0]
                         addr @a2, manifest_buf
                         invoke core.parse_app_manifest
                         if r0 ~= 0 then
@@ -1274,7 +1060,7 @@ region text, exec, align=16
                     a0 := bvmo
                     a1 = mem64[stack + frame.bva]
                     a2 = mem64[stack + frame.bmlen]
-                    invoke unmap_and_close
+                    invoke rt.free_vmo
 
                 .next_ent:
                     idx += 1
@@ -1311,7 +1097,7 @@ region text, exec, align=16
                         addr @a1, catalog_buf
                         a2 := dcnt
                         a3 = 0
-                        invoke send_chan_msg
+                        invoke window.send_raw
                     end
                     addr @t0, sst
                     a0 = mem64[t0 + SessionState.pelipper_ctl]
@@ -1319,7 +1105,7 @@ region text, exec, align=16
                         addr @a1, catalog_buf
                         a2 := dcnt
                         a3 = 0
-                        invoke send_chan_msg
+                        invoke window.send_raw
                     end
                 end
 
@@ -1369,51 +1155,7 @@ region text, exec, align=16
                 a0 := vh
                 a1 := va
                 a2 := mlen
-                invoke unmap_and_close
-            .done:
-            end
-            ret
-        end
-
-    // gfs_commit_and_wait(dir_h, tx_id) -> ret0 = err
-    align 4
-    gfs_commit_and_wait:
-        do
-            let dir_h @ abi.s0, tx_id @ abi.s1, res_err @ abi.s2
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
-                dir_h := a0
-                tx_id := a1
-                a0 = sc.SYS_FS_TX_COMMIT
-                a1 := dir_h
-                a2 := tx_id
-                addr @t0, sst
-                a3 = mem64[t0 + SessionState.fs_port_h]
-                a4 = 1
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    res_err := r1
-                    a0 = sc.SYS_FS_TX_ABORT
-                    a1 := dir_h
-                    a2 := tx_id
-                    a3 = 0
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                    r0 := res_err
-                    goto .done
-                end
-                a0 = sc.SYS_PORT_WAIT
-                addr @t0, sst
-                a1 = mem64[t0 + SessionState.fs_port_h]
-                addr @a2, fs_ev_buf
-                a3 = 1
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                r0 := r1
+                invoke rt.free_vmo
             .done:
             end
             ret
@@ -1430,10 +1172,6 @@ region text, exec, align=16
             addr @t0, sst
             t1:32 = mem32[t0 + SessionState.has_gfs]
             if t1:32 == 0 then
-                ret
-            end
-            t1 = mem64[t0 + SessionState.fs_port_h]
-            if t1 == 0 then
                 ret
             end
 
@@ -1501,9 +1239,11 @@ region text, exec, align=16
                         invoke usys.u_syscall5
                         goto .done
                     end
-                    movi @a0, HANDLE_GFS_ROOT
-                    a1 := tx
-                    invoke gfs_commit_and_wait
+                    addr @a0, sst
+                    a0 += SessionState.fs_port_h
+                    movi @a1, HANDLE_GFS_ROOT
+                    a2 := tx
+                    invoke storage.tx_commit_wait
                     if r0 ~= err.OK then
                         goto .done
                     end
@@ -1584,9 +1324,11 @@ region text, exec, align=16
                     goto .abort_tx
                 end
 
-                a0 := sdir
-                a1 := tx
-                invoke gfs_commit_and_wait
+                addr @a0, sst
+                a0 += SessionState.fs_port_h
+                a1 := sdir
+                a2 := tx
+                invoke storage.tx_commit_wait
                 goto .close_dir
 
             .abort_tx:
@@ -2206,7 +1948,10 @@ region text, exec, align=16
 
                 // 3. Map bundle GRD1 RO & locate app.toml
                 a0 := bundle_vmo
-                invoke map_grd1_vmo
+                movi @a1, rt.MAGIC_GRD1
+                a2 = st.Grd1Header.SIZE
+                a3 = 0
+                invoke rt.map_ro_asset_vmo
                 if r0 == 0 then
                     goto .fail
                 end
@@ -2221,17 +1966,18 @@ region text, exec, align=16
                 a1 = mem64[stack + frame.b_total]
                 addr @a2, str_app_toml
                 a3 = 8
-                addr @a4, grd_slice
-                invoke core.grd1_find
+                addr @a4, grd_out_ptr
+                addr @a5, grd_out_len
+                invoke grd1.find
                 if r0 == 0 then
                     goto .fail
                 end
 
                 // 4. Parse app.toml via std/toml.asm (session_core.parse_app_manifest)
-                addr @t0, grd_slice
-                a0 = mem64[t0 + core.GrdSlice.data_off]
-                a0 += bundle_va
-                a1 = mem64[t0 + core.GrdSlice.data_size]
+                addr @t0, grd_out_ptr
+                a0 = mem64[t0]
+                addr @t0, grd_out_len
+                a1 = mem64[t0]
                 addr @a2, manifest_buf
                 invoke core.parse_app_manifest
                 if r0 == 0 then
@@ -2435,7 +2181,7 @@ region text, exec, align=16
                         addr @a1, tx_msg_buf
                         a2 = proto.PrefsRequest.SIZE
                         a3 = 0
-                        invoke send_chan_msg
+                        invoke window.send_raw
                     end
                 end
 
@@ -2512,7 +2258,7 @@ region text, exec, align=16
                 a0 := bundle_vmo
                 a1 := bundle_va
                 a2 := bundle_mlen
-                invoke unmap_and_close
+                invoke rt.free_vmo
                 t0 = mem64[stack + frame.own_exec]
                 if t0 ~= 0 then
                     a0 := exec_h
@@ -2549,7 +2295,7 @@ region text, exec, align=16
                 addr @a1, rx_msg_buf
                 movi @a2, ipc.CHAN_MAX_MSG_BYTES
                 addr @a3, rx_handle_buf
-                invoke recv_chan_msg
+                invoke window.receive_event
                 if r1 ~= err.OK then
                     goto .done
                 end
@@ -2572,7 +2318,7 @@ region text, exec, align=16
                         addr @a1, rx_msg_buf
                         a2 := blen
                         a3 = 0
-                        invoke send_chan_msg
+                        invoke window.send_raw
                     end
                     addr @t0, sst
                     a0 = mem64[t0 + SessionState.pelipper_ctl]
@@ -2580,7 +2326,7 @@ region text, exec, align=16
                         addr @a1, rx_msg_buf
                         a2 := blen
                         a3 = 0
-                        invoke send_chan_msg
+                        invoke window.send_raw
                     end
                     i = 0
                     while i <u MAX_SETTINGS_CHANS do
@@ -2590,7 +2336,7 @@ region text, exec, align=16
                             addr @a1, rx_msg_buf
                             a2 := blen
                             a3 = 0
-                            invoke send_chan_msg
+                            invoke window.send_raw
                         end
                         i += 1
                     end
@@ -2601,7 +2347,7 @@ region text, exec, align=16
                         addr @a1, rx_msg_buf
                         a2 := blen
                         a3 = 0
-                        invoke send_chan_msg
+                        invoke window.send_raw
                     end
                 when proto.SHELL_DOCK_SHORTCUT then
                     addr @t0, sst
@@ -2610,7 +2356,7 @@ region text, exec, align=16
                         addr @a1, rx_msg_buf
                         a2 := blen
                         a3 = 0
-                        invoke send_chan_msg
+                        invoke window.send_raw
                     end
                 end
                 goto .loop
@@ -2696,7 +2442,7 @@ region text, exec, align=16
                     addr @a1, str_verb_poff
                     a2 = 9
                     a3 = 0
-                    invoke send_chan_msg
+                    invoke window.send_raw
                 end
 
                 addr @t0, sst
@@ -2725,7 +2471,7 @@ region text, exec, align=16
                 addr @a1, rx_msg_buf
                 movi @a2, ipc.CHAN_MAX_MSG_BYTES
                 addr @a3, rx_handle_buf
-                invoke recv_chan_msg
+                invoke window.receive_event
                 t0 = err.ERR_AGAIN
                 if r1 == t0 then
                     goto .done
@@ -2777,7 +2523,7 @@ region text, exec, align=16
                         addr @a1, rx_msg_buf
                         a2 := blen
                         a3 = 0
-                        invoke send_chan_msg
+                        invoke window.send_raw
                         invoke persist_desktop_toml
                     end
 
@@ -2799,7 +2545,7 @@ region text, exec, align=16
                             addr @a1, rx_msg_buf
                             a2 := blen
                             a3 = 0
-                            invoke send_chan_msg
+                            invoke window.send_raw
                         end
                     end
 
@@ -2810,7 +2556,7 @@ region text, exec, align=16
                     addr @a1, rx_msg_buf
                     a2 := blen
                     a3 := rxh
-                    invoke send_chan_msg
+                    invoke send_chan_move
                     if r0 == err.OK then
                         rxh = 0             // handle moved to Porygon!
                     end
@@ -2821,7 +2567,7 @@ region text, exec, align=16
                     addr @a1, rx_msg_buf
                     a2 := blen
                     a3 = 0
-                    invoke send_chan_msg
+                    invoke window.send_raw
                 end
 
             .drop_h:
@@ -3158,7 +2904,10 @@ region text, exec, align=16
 
             // 3. Map RO initrd GRD1 (Slot 5)
             movi @a0, HANDLE_INITRD
-            invoke map_grd1_vmo
+            movi @a1, rt.MAGIC_GRD1
+            a2 = st.Grd1Header.SIZE
+            a3 = 0
+            invoke rt.map_ro_asset_vmo
             if r0 == 0 then
                 addr @a0, str_err_initrd
                 invoke log_cstr
@@ -3182,7 +2931,10 @@ region text, exec, align=16
                 t1 = 1
                 mem32[t0 + SessionState.assets_owned] = t1:32
                 a0 := r0
-                invoke map_grd1_vmo
+                movi @a1, rt.MAGIC_GRD1
+                a2 = st.Grd1Header.SIZE
+                a3 = 0
+                invoke rt.map_ro_asset_vmo
                 addr @t0, sst
                 mem64[t0 + SessionState.assets_va] = r0
                 mem64[t0 + SessionState.assets_bytes] = r1
@@ -3389,9 +3141,14 @@ region text, exec, align=16
         end
 
     emit mem.text
+    emit str.text
     emit usys.text
     emit toml.text
+    emit grd1.text
+    emit storage.text
     emit math.text
     emit color.text
+    emit window.text
+    emit rt.text
     emit core.text
 end

@@ -18,17 +18,21 @@ import "l0/dev_types.asm" as devt
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
 import "std/mem.asm" as mem
+import "std/str.asm" as str
 import "std/enc/codec.asm" as codec
 import "std/compress/deflate.asm" as deflate
 import "std/gfx/png.asm" as png
 import "std/gfx/blit.asm" as blit
 import "user/lib/system_calls.asm" as usys
+import "user/lib/grd1.asm" as grd1
 import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surface
 import "user/lib/gfx/blur_shadow.asm" as effects
 import "user/lib/gfx/vector.asm" as vector
 import "user/lib/rayquaza/protocol.asm" as proto
+import "user/lib/rayquaza/client.asm" as window
+import "user/lib/rayquaza/runtime.asm" as rt
 import "user/rayquaza/porygon/state.asm" as pstate
 import "user/rayquaza/porygon/anim.asm" as anim
 import "user/rayquaza/porygon/compose.asm" as comp
@@ -61,14 +65,6 @@ contract init_optional_handles
     outputs   none
     clobbers  abi.volatile_gp, flags
     stack_max 256
-    stack_net 0
-end
-
-contract recv_channel_msg
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
-    outputs   abi.ret0, abi.ret1
-    clobbers  abi.volatile_gp, flags
-    stack_max 160
     stack_net 0
 end
 
@@ -269,33 +265,15 @@ region text, exec, align=16
                 mem64[t0 + pstate.CompositorState.wallpaper_bytes] = fb_bytes
 
                 // 4. Allocate & map scanout backing VmObj
-                a0 = sc.SYS_VMOBJ_CREATE
-                movi @a1, pstate.HANDLE_SELF_JOB
-                a2 := fb_bytes
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    r0 = 0
-                    goto .done
-                end
-                addr @t0, pstate.comp
-                mem64[t0 + pstate.CompositorState.scanout_vmo] = r0
-
-                a2 := r0
-                movi @a0, pstate.HANDLE_SELF_SPACE
-                a1 = 0
-                a3 = 0
-                a4 := fb_bytes
-                a5 = mm.VM_PROT_READ | mm.VM_PROT_WRITE
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
+                a0 := fb_bytes
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
                     r0 = 0
                     goto .done
                 end
                 addr @t0, pstate.comp
                 mem64[t0 + pstate.CompositorState.scanout_va] = r0
+                mem64[t0 + pstate.CompositorState.scanout_vmo] = r1
 
                 // 5. Import scanout backing into Display endpoint
                 a0 = sc.SYS_DEV_CONTROL
@@ -313,33 +291,15 @@ region text, exec, align=16
                 mem64[t0 + pstate.CompositorState.scanout_backing_id] = r0
 
                 // 6. Allocate & map wallpaper cache VmObj
-                a0 = sc.SYS_VMOBJ_CREATE
-                movi @a1, pstate.HANDLE_SELF_JOB
-                a2 := fb_bytes
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    r0 = 0
-                    goto .done
-                end
-                addr @t0, pstate.comp
-                mem64[t0 + pstate.CompositorState.wallpaper_vmo] = r0
-
-                a2 := r0
-                movi @a0, pstate.HANDLE_SELF_SPACE
-                a1 = 0
-                a3 = 0
-                a4 := fb_bytes
-                a5 = mm.VM_PROT_READ | mm.VM_PROT_WRITE
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
+                a0 := fb_bytes
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
                     r0 = 0
                     goto .done
                 end
                 addr @t0, pstate.comp
                 mem64[t0 + pstate.CompositorState.wallpaper_va] = r0
+                mem64[t0 + pstate.CompositorState.wallpaper_vmo] = r1
 
                 r0 = 1
             .done:
@@ -445,108 +405,19 @@ region text, exec, align=16
                     end
                 end
 
-                // 5. Optional Assets GRD1 VmObj (Slot 6)
-                a0 = sc.SYS_HANDLE_INSPECT
-                movi @a1, pstate.HANDLE_ASSETS
-                a2 = 0
+                // 5. Optional Assets GRD1 VmObj (Slot 6) via shared rt.map_ro_asset_vmo
+                movi @a0, pstate.HANDLE_ASSETS
+                movi @a1, rt.MAGIC_GRD1
+                a2 = st.Grd1Header.SIZE
                 a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 == err.OK then
-                    r0 &= 0xFFFF
-                    if r0 == typ.OBJ_VMOBJ then
-                        movi @a0, pstate.HANDLE_SELF_SPACE
-                        a1 = 0
-                        movi @a2, pstate.HANDLE_ASSETS
-                        a3 = 0
-                        movi @a4, typ.PAGE_SIZE
-                        a5 = mm.VM_PROT_READ
-                        invoke usys.u_sys_vm_map
-                        if r1 == err.OK then
-                            ava := r0
-                            t0:32 = mem32[ava + st.Grd1Header.magic]
-                            movi @t1, st.GRD1_MAGIC
-                            if t0:32 == t1:32 then
-                                asz = mem64[ava + st.Grd1Header.total_bytes]
-                                a0 = sc.SYS_VM_UNMAP
-                                movi @a1, pstate.HANDLE_SELF_SPACE
-                                a2 := ava
-                                movi @a3, typ.PAGE_SIZE
-                                a4 = 0
-                                a5 = 0
-                                invoke usys.u_syscall5
-
-                                movi @a0, pstate.HANDLE_SELF_SPACE
-                                a1 = 0
-                                movi @a2, pstate.HANDLE_ASSETS
-                                a3 = 0
-                                a4 := asz
-                                a5 = mm.VM_PROT_READ
-                                invoke usys.u_sys_vm_map
-                                if r1 == err.OK then
-                                    addr @t0, pstate.comp
-                                    mem64[t0 + pstate.CompositorState.assets_va] = r0
-                                    mem64[t0 + pstate.CompositorState.assets_bytes] = asz
-                                    t1 = 1
-                                    mem32[t0 + pstate.CompositorState.has_assets] = t1:32
-                                end
-                            else
-                                a0 = sc.SYS_VM_UNMAP
-                                movi @a1, pstate.HANDLE_SELF_SPACE
-                                a2 := ava
-                                movi @a3, typ.PAGE_SIZE
-                                a4 = 0
-                                a5 = 0
-                                invoke usys.u_syscall5
-                            end
-                        end
-                    end
+                invoke rt.map_ro_asset_vmo
+                if r0 ~= 0 then
+                    addr @t0, pstate.comp
+                    mem64[t0 + pstate.CompositorState.assets_va] = r0
+                    mem64[t0 + pstate.CompositorState.assets_bytes] = r1
+                    t1 = 1
+                    mem32[t0 + pstate.CompositorState.has_assets] = t1:32
                 end
-            end
-            ret
-        end
-
-    // recv_channel_msg(chan_h, out_bytes_ptr, out_cap, out_handle_ptr) -> (ret0=bytes_read, ret1=err)
-    align 4
-    recv_channel_msg:
-        do
-            let chan @ abi.s0, bptr @ abi.s1, bcap @ abi.s2, hptr @ abi.s3
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(desc: u8[ipc.ChanMsgDesc.SIZE]), align 16
-                chan := a0
-                bptr := a1
-                bcap := a2
-                hptr := a3
-
-                addr_stack @t0, frame.desc
-                mem64[t0 + ipc.ChanMsgDesc.bytes_ptr] = bptr
-                mem32[t0 + ipc.ChanMsgDesc.bytes_len] = bcap:32
-                if hptr ~= 0 then
-                    a0 = 0
-                    mem64[hptr] = a0
-                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = hptr
-                    a0 = 1
-                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = a0:32
-                else
-                    a0 = 0
-                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = a0
-                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = a0:32
-                end
-                a0 = 0
-                mem32[t0 + ipc.ChanMsgDesc.flags] = a0:32
-                mem32[t0 + ipc.ChanMsgDesc.pad] = a0:32
-
-                a0 = sc.SYS_CHAN_RECV
-                a1 := chan
-                addr_stack @a2, frame.desc
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                movi @t0, 0xFFFFFFFF
-                r0 &= t0
             end
             ret
         end
@@ -565,7 +436,7 @@ region text, exec, align=16
                 addr @a1, rx_msg_buf
                 movi @a2, ipc.CHAN_MAX_MSG_BYTES
                 addr @a3, rx_handle_buf
-                invoke recv_channel_msg
+                invoke window.receive_event
                 if r1 ~= err.OK then
                     goto .done
                 end
@@ -917,7 +788,7 @@ region text, exec, align=16
                 addr @a1, rx_msg_buf
                 movi @a2, ipc.CHAN_MAX_MSG_BYTES
                 addr @a3, rx_handle_buf
-                invoke recv_channel_msg
+                invoke window.receive_event
                 t0 = err.ERR_AGAIN
                 if r1 == t0 then
                     goto .done
@@ -2276,7 +2147,9 @@ region text, exec, align=16
         end
 
     emit mem.text
+    emit str.text
     emit usys.text
+    emit grd1.text
     emit codec.text
     emit deflate.text
     emit png.text
@@ -2286,6 +2159,8 @@ region text, exec, align=16
     emit surface.text
     emit effects.text
     emit vector.text
+    emit window.text
+    emit rt.text
     emit pstate.text
     emit anim.text
     emit comp.text

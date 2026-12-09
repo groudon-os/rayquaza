@@ -1,0 +1,508 @@
+// user/rayquaza/common/panel_ui.hydro — Shared Pantheon Panel & Dock UI Primitives (Hydro -> Portable .asm)
+// Reused by Wingull (`wingull_core.hydro`) and Pelipper (`pelipper_core.hydro`).
+// Direct `// hydro:` FFI to `user/lib/gfx/*.asm` — zero `_gfx_*` bridge thunks.
+
+import "std/gfx/blit.asm" as blit
+import "user/lib/gfx/math.asm" as math
+import "user/lib/gfx/color.asm" as color
+import "user/lib/gfx/surface.asm" as surf
+import "user/lib/gfx/font.asm" as font
+import "user/lib/gfx/vector.asm" as vec
+
+export const CARET_UP: u32   = 0
+export const CARET_DOWN: u32 = 1
+
+export const TEXT_SHADOW: u32 = 1
+export const TEXT_CENTER: u32 = 2
+
+export struct RenderEnv
+    surface:     *blit.BlitSurface
+    fonts:       *font.Service
+    icons_pack:  *const u8
+    icons_len:   u64
+    scratch:     *u8
+    scratch_len: u64
+end
+
+export struct Rect
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+end
+
+export struct TextStyle
+    face:      u32
+    size_pt:   u32
+    scale_q16: u32
+    fg:        u32
+    flags:     u32      // bit0 = drop shadow, bit1 = centered
+end
+
+export struct CaretSpec
+    cx:     i32
+    base_y: i32
+    height: i32
+    dir:    u32      // CARET_UP or CARET_DOWN
+    fill:   u32
+    border: u32
+end
+
+export struct PopoverPalette
+    bg:           u32
+    border:       u32
+    highlight:    u32
+    fg:           u32
+    fg_muted:     u32
+    fg_dim:       u32
+    divider:      u32
+    pill_bg:      u32
+    card_bg:      u32
+    entry_bg:     u32
+    entry_border: u32
+    track_off:    u32
+    hover_bg:     u32
+    shadow_alpha: u32
+end
+
+region text
+
+    // ---- Retina Scaling & Geometry Helpers ----
+
+    export function scale_px(val: i32, scale_q16: u32): i32
+        return math.scale_q16(val, scale_q16)
+    end
+
+    export function scale_px_min1(val: i32, scale_q16: u32): i32
+        return math.scale_q16_min1(val, scale_q16)
+    end
+
+    export function set_rect(r: *Rect, x: i32, y: i32, w: i32, h: i32)
+        r.x = x
+        r.y = y
+        r.w = w
+        r.h = h
+    end
+
+    // ---- Bounded Byte & String Helpers ----
+
+    export function copy_bytes(dst: *u8, cap: u32, src: *const u8, len: u32): u32
+        if cap == 0 then return 0 end
+        local n: u32 = len
+        if n >= cap then n = cap - 1 end
+        for i in 0 ..< n do
+            dst[i] = src[i]
+        end
+        dst[n] = 0
+        return n
+    end
+
+    export function cstr_len(s: *const u8, max_n: u32): u32
+        local i: u32 = 0
+        while i < max_n and s[i] ~= 0 do
+            i += 1
+        end
+        return i
+    end
+
+    export function to_lower(c: u8): u8
+        if c >= 65 and c <= 90 then
+            return c + 32
+        end
+        return c
+    end
+
+    export function streq(a: *const u8, alen: u32, b: *const u8, blen: u32): bool
+        if alen ~= blen then return false end
+        for i in 0 ..< alen do
+            if a[i] ~= b[i] then return false end
+        end
+        return true
+    end
+
+    export function streq_ci(a: *const u8, alen: u32, b: *const u8, blen: u32): bool
+        if alen ~= blen then return false end
+        for i in 0 ..< alen do
+            if to_lower(a[i]) ~= to_lower(b[i]) then return false end
+        end
+        return true
+    end
+
+    export function starts_with_ci(text: *const u8, tlen: u32, pfx: *const u8, plen: u32): bool
+        if plen == 0 or tlen < plen then return false end
+        for i in 0 ..< plen do
+            if to_lower(text[i]) ~= to_lower(pfx[i]) then return false end
+        end
+        return true
+    end
+
+    export function contains_ci(hay: *const u8, hlen: u32, needle: *const u8, nlen: u32): bool
+        if nlen == 0 or nlen > hlen then return false end
+        local limit: u32 = (hlen - nlen) + 1
+        for start in 0 ..< limit do
+            local ok: bool = true
+            for j in 0 ..< nlen do
+                if to_lower(hay[start + j]) ~= to_lower(needle[j]) then
+                    ok = false
+                    break
+                end
+            end
+            if ok then return true end
+        end
+        return false
+    end
+
+    export function append_u32(dst: *u8, pos: u32, cap: u32, val: u32): u32
+        local tmp: [12]u8
+        local n: u32 = 0
+        local v: u64 = val as u64
+        if v == 0 then
+            tmp[0] = 48
+            n = 1
+        else
+            while v > 0 and n < 12 do
+                local q: u64 = math.divide_unsigned_64(v, 10)
+                local rem: u64 = v - q * 10
+                tmp[n] = (48 + rem) as u8
+                n += 1
+                v = q
+            end
+        end
+        local p: u32 = pos
+        while n > 0 and p < cap do
+            n -= 1
+            dst[p] = tmp[n]
+            p += 1
+        end
+        return p
+    end
+
+    // ---- Pantheon Popover Palette Resolution ----
+
+    export function resolve_popover_palette(theme: u32, accent500: u32, out: *PopoverPalette)
+        if theme == (color.THEME_DARK as u32) then
+            out.bg           = 0xFA2C2C2C
+            out.border       = 0x70000000
+            out.highlight    = 0x20FFFFFF
+            out.fg           = 0xFFF2F2F2
+            out.fg_muted     = 0xFF9E9E9E
+            out.fg_dim       = 0x55F2F2F2
+            out.divider      = 0x24FFFFFF
+            out.pill_bg      = 0xFF3A3A3A
+            out.card_bg      = 0xFF232323
+            out.entry_bg     = 0xFF1E1E1E
+            out.entry_border = 0x55000000
+            out.track_off    = 0xFF4D4D4D
+            out.hover_bg     = 0x30000000 | (accent500 & 0x00FFFFFF)
+            out.shadow_alpha = 124
+        else
+            out.bg           = 0xFAF7F7F7
+            out.border       = 0x38000000
+            out.highlight    = 0xB8FFFFFF
+            out.fg           = 0xFF2E3436
+            out.fg_muted     = 0xFF7E8087
+            out.fg_dim       = 0x602E3436
+            out.divider      = 0x20000000
+            out.pill_bg      = 0xFFEAEAEA
+            out.card_bg      = 0xFFF0F0F0
+            out.entry_bg     = 0xFFFFFFFF
+            out.entry_border = 0x30000000
+            out.track_off    = 0xFFD4D4D4
+            out.hover_bg     = 0x1E000000 | (accent500 & 0x00FFFFFF)
+            out.shadow_alpha = 92
+        end
+    end
+
+    // ---- Rounded Surfaces, Pixels, Carets, Typography & GVEC Icons ----
+
+    export function fill_box(s: *blit.BlitSurface, r: *const Rect, rad: i32, fill_c: u32)
+        if r.w <= 0 or r.h <= 0 then return end
+        local spec: surf.RoundedBoxSpec = {
+            x = r.x,
+            y = r.y,
+            width = r.w,
+            height = r.h,
+            radius_px = rad,
+            fill_top = fill_c,
+            fill_bottom = fill_c,
+            ..0
+        }
+        surf.draw_rounded_box(s, &spec)
+    end
+
+    export function draw_card(s: *blit.BlitSurface, r: *const Rect, rad: i32, fill_c: u32, border_c: u32, hi_c: u32)
+        if r.w <= 0 or r.h <= 0 then return end
+        local spec: surf.RoundedBoxSpec = {
+            x = r.x,
+            y = r.y,
+            width = r.w,
+            height = r.h,
+            radius_px = rad,
+            fill_top = fill_c,
+            fill_bottom = fill_c,
+            border_color = border_c,
+            highlight_color = hi_c,
+            ..0
+        }
+        surf.draw_bordered_box(s, &spec)
+    end
+
+    export function draw_grad_rect(s: *blit.BlitSurface, r: *const Rect, top_c: u32, bot_c: u32)
+        if r.w <= 0 or r.h <= 0 then return end
+        local spec: surf.RoundedBoxSpec = {
+            x = r.x,
+            y = r.y,
+            width = r.w,
+            height = r.h,
+            fill_top = top_c,
+            fill_bottom = bot_c,
+            ..0
+        }
+        surf.draw_rounded_box(s, &spec)
+    end
+
+    export function blend_pixel(s: *blit.BlitSurface, x: i32, y: i32, argb: u32)
+        if x < s.clip_x0 or y < s.clip_y0 or x >= s.clip_x1 or y >= s.clip_y1 then return end
+        if x < 0 or y < 0 or x >= (s.width as i32) or y >= (s.height as i32) then return end
+        local idx: u64 = ((y as u64) * (s.stride_px as u64)) + (x as u64)
+        local pixels: *u32 = s.pixels as *u32
+        local a: u32 = (argb >> 24) & 0xFF
+        if a >= 250 then
+            pixels[idx] = argb
+            return
+        end
+        if a == 0 then return end
+        local dst: u32 = pixels[idx]
+        local da: u32 = (dst >> 24) & 0xFF
+        if da == 0 then
+            pixels[idx] = argb
+            return
+        end
+        local ia: u32 = 255 - a
+        local oa: u32 = a + ((da * ia + 128) >> 8)
+        if oa > 255 then oa = 255 end
+        local sr: u32 = (argb >> 16) & 0xFF
+        local sg: u32 = (argb >> 8) & 0xFF
+        local sb: u32 = argb & 0xFF
+        local dr: u32 = (dst >> 16) & 0xFF
+        local dg: u32 = (dst >> 8) & 0xFF
+        local db: u32 = dst & 0xFF
+        local rr: u32 = (sr * a + dr * ia + 128) >> 8
+        local rg: u32 = (sg * a + dg * ia + 128) >> 8
+        local rb: u32 = (sb * a + db * ia + 128) >> 8
+        pixels[idx] = (oa << 24) | (rr << 16) | (rg << 8) | rb
+    end
+
+    // Draws an upward (`CARET_UP`) or downward (`CARET_DOWN`) triangular popover caret
+    // with 1px matching border and seamless base seam erasure.
+    export function draw_caret(s: *blit.BlitSurface, spec: *const CaretSpec)
+        local h_px: i32 = spec.height
+        if h_px <= 0 then return end
+        local cx_px: i32 = spec.cx
+        local base_y_px: i32 = spec.base_y
+        local fill_c: u32 = spec.fill
+        local border_c: u32 = spec.border
+        local seam_hw: i32 = h_px - 1
+        if spec.dir == CARET_UP then
+            local tip_y: i32 = base_y_px - h_px
+            blend_pixel(s, cx_px, tip_y - 1, border_c)
+            for row in 0 ..< h_px do
+                local y: i32 = tip_y + row
+                local hw: i32 = row
+                blend_pixel(s, cx_px - hw - 1, y, border_c)
+                blend_pixel(s, cx_px + hw + 1, y, border_c)
+                local x: i32 = cx_px - hw
+                while x <= (cx_px + hw) do
+                    blend_pixel(s, x, y, fill_c)
+                    x += 1
+                end
+            end
+            if seam_hw > 0 then
+                local x: i32 = cx_px - seam_hw
+                while x <= (cx_px + seam_hw) do
+                    blend_pixel(s, x, base_y_px, fill_c)
+                    blend_pixel(s, x, base_y_px + 1, fill_c)
+                    x += 1
+                end
+            end
+        else
+            if seam_hw > 0 then
+                local x: i32 = cx_px - seam_hw
+                while x <= (cx_px + seam_hw) do
+                    blend_pixel(s, x, base_y_px - 1, fill_c)
+                    x += 1
+                end
+            end
+            for row in 0 ..< h_px do
+                local y: i32 = base_y_px + row
+                local hw: i32 = (h_px - 1) - row
+                blend_pixel(s, cx_px - hw - 1, y, border_c)
+                blend_pixel(s, cx_px + hw + 1, y, border_c)
+                local x: i32 = cx_px - hw
+                while x <= (cx_px + hw) do
+                    blend_pixel(s, x, y, fill_c)
+                    x += 1
+                end
+            end
+            blend_pixel(s, cx_px, base_y_px + h_px, border_c)
+        end
+    end
+
+    function utf8_step(ptr: *const u8, pos: u64, len: u64): u64
+        if pos >= len then return 0 end
+        local b: u8 = ptr[pos]
+        local n: u64 = 1
+        if b >= 0xF0 then
+            n = 4
+        elseif b >= 0xE0 then
+            n = 3
+        elseif b >= 0xC0 then
+            n = 2
+        end
+        if pos + n > len then n = len - pos end
+        return n
+    end
+
+    export function draw_text(env: *const RenderEnv, r: *const Rect, ts: *const TextStyle, ptr: *const u8, len: u64)
+        if (env.fonts as u64) == 0 or len == 0 then return end
+        if r.w <= 0 or r.h <= 0 then return end
+
+        local s: *blit.BlitSurface = env.surface
+        local old_cx0: i32 = s.clip_x0
+        local old_cy0: i32 = s.clip_y0
+        local old_cx1: i32 = s.clip_x1
+        local old_cy1: i32 = s.clip_y1
+
+        local nx0: i32 = r.x
+        local ny0: i32 = r.y
+        local nx1: i32 = r.x + r.w
+        local ny1: i32 = r.y + r.h
+        if nx0 < old_cx0 then nx0 = old_cx0 end
+        if ny0 < old_cy0 then ny0 = old_cy0 end
+        if nx1 > old_cx1 then nx1 = old_cx1 end
+        if ny1 > old_cy1 then ny1 = old_cy1 end
+        if nx0 >= nx1 or ny0 >= ny1 then return end
+
+        s.clip_x0 = nx0
+        s.clip_y0 = ny0
+        s.clip_x1 = nx1
+        s.clip_y1 = ny1
+
+        local ppem_q6: u32 = ((ts.size_pt * ts.scale_q16) + 512) >> 10
+        local lm: font.LineMetrics
+        local asc: i32 = (ppem_q6 >> 6) as i32
+        local lh: i32 = asc + 4
+        if font.line_metrics(env.fonts, ts.face, ppem_q6, &lm) == 0 then
+            asc = lm.ascent_px
+            if lm.line_h_px > 0 then lh = lm.line_h_px end
+        end
+        local base_y: i32 = r.y + ((r.h - lh) >> 1) + asc
+
+        local dp: font.DrawParams = {
+            face = ts.face,
+            ppem_q6 = ppem_q6,
+            base_y = base_y,
+            fg_argb = ts.fg,
+            ..0
+        }
+
+        local tw_px: i32 = (font.measure_text(env.fonts, &dp, ptr, len) + 63) >> 6
+        local tx: i32 = r.x
+        local draw_len: u64 = len
+        local use_ell: bool = false
+        local ell: [3]u8
+        ell[0] = 0xE2
+        ell[1] = 0x80
+        ell[2] = 0xA6
+
+        if tw_px > r.w then
+            tx = r.x
+            local ell_w: i32 = (font.measure_text(env.fonts, &dp, &ell[0], 3) + 63) >> 6
+            if ell_w <= r.w then
+                local avail: i32 = r.w - ell_w
+                local fit: u64 = 0
+                while fit < len do
+                    local step: u64 = utf8_step(ptr, fit, len)
+                    if step == 0 then break end
+                    local sw: i32 = (font.measure_text(env.fonts, &dp, ptr, fit + step) + 63) >> 6
+                    if sw > avail then break end
+                    fit += step
+                end
+                while fit > 0 and ptr[fit - 1] == 32 do
+                    fit -= 1
+                end
+                draw_len = fit
+                use_ell = true
+            end
+        elseif (ts.flags & TEXT_CENTER) ~= 0 then
+            tx = r.x + ((r.w - tw_px) >> 1)
+        end
+
+        if (ts.flags & TEXT_SHADOW) ~= 0 then
+            local sh_off: i32 = scale_px_min1(1, ts.scale_q16)
+            dp.x_q6 = tx << 6
+            dp.base_y = base_y + sh_off
+            dp.fg_argb = 0xB8000000
+            local sh_end_q6: i32 = dp.x_q6
+            if draw_len > 0 then
+                sh_end_q6 = font.draw_text(env.fonts, s, &dp, ptr, draw_len)
+            end
+            if use_ell then
+                dp.x_q6 = sh_end_q6
+                font.draw_text(env.fonts, s, &dp, &ell[0], 3)
+            end
+        end
+
+        dp.x_q6 = tx << 6
+        dp.base_y = base_y
+        dp.fg_argb = ts.fg
+        local end_q6: i32 = dp.x_q6
+        if draw_len > 0 then
+            end_q6 = font.draw_text(env.fonts, s, &dp, ptr, draw_len)
+        end
+        if use_ell then
+            dp.x_q6 = end_q6
+            font.draw_text(env.fonts, s, &dp, &ell[0], 3)
+        end
+
+        s.clip_x0 = old_cx0
+        s.clip_y0 = old_cy0
+        s.clip_x1 = old_cx1
+        s.clip_y1 = old_cy1
+    end
+
+    export function draw_icon(env: *const RenderEnv, r: *const Rect, name: *const u8, nlen: u64, tint_argb: u32)
+        if (env.icons_pack as u64) == 0 or env.icons_len == 0 or (env.scratch as u64) == 0 or env.scratch_len == 0 then
+            return
+        end
+        local entry: vec.PackEntry
+        if vec.pack_find(env.icons_pack, env.icons_len, name, nlen, &entry) ~= 0 then
+            if vec.pack_find(env.icons_pack, env.icons_len, "application-default-icon", 24, &entry) ~= 0 then
+                return
+            end
+        end
+        local tint: u32 = 0
+        if ((entry.flags as u32) & (vec.PACK_FLAG_SYMBOLIC as u32)) ~= 0 then
+            tint = tint_argb
+        end
+        local flags: u32 = 0
+        if (entry.kind as u32) == (vec.PACK_KIND_DEFLATE as u32) then
+            flags = vec.RENDER_DEFLATE as u32
+        end
+        local rspec: vec.RenderSpec = {
+            src_ptr = entry.payload_ptr,
+            src_len = entry.payload_len as u64,
+            scratch_ptr = env.scratch as u64,
+            scratch_len = env.scratch_len,
+            dst_x = r.x,
+            dst_y = r.y,
+            dst_width = r.w,
+            dst_height = r.h,
+            tint_argb = tint,
+            flags = flags,
+            ..0
+        }
+        vec.render(env.surface, &rspec)
+    end
+
+end

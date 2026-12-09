@@ -16,97 +16,8 @@ import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surf
 import "user/lib/gfx/blur_shadow.asm" as effects
 import "user/lib/gfx/font.asm" as font
-import "user/lib/gfx/vector.asm" as vec
 import "user/lib/rayquaza/protocol.asm" as proto
-
-// 1-instruction tail_invoke bridges to user/lib/gfx/*.asm (zero duplication)
-extern "asm" function _gfx_scale_q16(val: i32, sc: u32): i32
-extern "asm" function _gfx_scale_min1(val: i32, sc: u32): i32
-extern "asm" function _gfx_udiv64(num: u64, den: u64): u64
-extern "asm" function _gfx_accent_shade(accent_id: u32, shade_idx: u32): u32
-extern "asm" function _gfx_draw_rounded(s: *blit.BlitSurface, spec: *surf.RoundedBoxSpec)
-extern "asm" function _gfx_draw_bordered(s: *blit.BlitSurface, spec: *surf.RoundedBoxSpec)
-extern "asm" function _gfx_draw_shadow(s: *blit.BlitSurface, spec: *effects.ShadowSpec)
-extern "asm" function _gfx_line_metrics(svc: *font.Service, face: u32, ppem_q6: u32, out_m: *font.LineMetrics): u64
-extern "asm" function _gfx_measure_text(svc: *font.Service, params: *font.DrawParams, ptr: *const u8, len: u64): i32
-extern "asm" function _gfx_draw_text(svc: *font.Service, s: *blit.BlitSurface, params: *font.DrawParams, ptr: *const u8, len: u64): i32
-extern "asm" function _gfx_pack_find(pack: *const u8, plen: u64, name: *const u8, nlen: u64, out_e: *vec.PackEntry): u64
-extern "asm" function _gfx_vec_render(s: *blit.BlitSurface, spec: *vec.RenderSpec): u64
-
-asm [=[
-contract _gfx_scale_q16
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_scale_min1
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_udiv64
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_accent_shade
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_draw_rounded
-    inputs    abi.arg0, abi.arg1
-    outputs   none
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_draw_bordered
-    inputs    abi.arg0, abi.arg1
-    outputs   none
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_draw_shadow
-    inputs    abi.arg0, abi.arg1
-    outputs   none
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_line_metrics
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_measure_text
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_draw_text
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_pack_find
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_vec_render
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-]=]
+import "user/rayquaza/common/panel_ui.hydro" as ui
 
 // ============================================================================
 // Constants & Geometry (Logical Points)
@@ -204,106 +115,11 @@ export struct Action
     path:       [64]u8
 end
 
-export struct RenderEnv
-    surface:     *blit.BlitSurface
-    fonts:       *font.Service
-    icons_pack:  *const u8
-    icons_len:   u64
-    scratch:     *u8
-    scratch_len: u64
-end
-
-struct BoxRect
-    x: i32
-    y: i32
-    w: i32
-    h: i32
-end
-
-struct TextStyle
-    face:      u32
-    size_pt:   u32
-    scale_q16: u32
-    fg:        u32
-    flags:     u32      // bit1 = centered
-end
-
 // ============================================================================
 // Implementation
 // ============================================================================
 
 region text
-
-    asm [=[
-align 4
-_gfx_scale_q16:
-    do
-        tail_invoke math.scale_q16
-    end
-align 4
-_gfx_scale_min1:
-    do
-        tail_invoke math.scale_q16_min1
-    end
-align 4
-_gfx_udiv64:
-    do
-        tail_invoke math.divide_unsigned_64
-    end
-align 4
-_gfx_accent_shade:
-    do
-        tail_invoke color.accent_shade
-    end
-align 4
-_gfx_draw_rounded:
-    do
-        tail_invoke surf.draw_rounded_box
-    end
-align 4
-_gfx_draw_bordered:
-    do
-        tail_invoke surf.draw_bordered_box
-    end
-align 4
-_gfx_draw_shadow:
-    do
-        tail_invoke effects.draw_elevation_shadow
-    end
-align 4
-_gfx_line_metrics:
-    do
-        tail_invoke font.line_metrics
-    end
-align 4
-_gfx_measure_text:
-    do
-        tail_invoke font.measure_text
-    end
-align 4
-_gfx_draw_text:
-    do
-        tail_invoke font.draw_text
-    end
-align 4
-_gfx_pack_find:
-    do
-        tail_invoke vec.pack_find
-    end
-align 4
-_gfx_vec_render:
-    do
-        tail_invoke vec.render
-    end
-]=]
-
-    function sc(v: i32, q: u32): i32
-        return _gfx_scale_q16(v, q)
-    end
-
-    function sc1(v: i32, q: u32): i32
-        return _gfx_scale_min1(v, q)
-    end
 
     function clear_action(act: *Action)
         act.kind = ACTION_NONE
@@ -314,68 +130,20 @@ _gfx_vec_render:
         act.path_len = 0
     end
 
-    function copy_bytes(dst: *u8, cap: u32, src: *const u8, len: u32): u32
-        if cap == 0 then return 0 end
-        local n: u32 = len
-        if n >= cap then n = cap - 1 end
-        local i: u32 = 0
-        while i < n do
-            dst[i] = src[i]
-            i += 1
-        end
-        dst[n] = 0
-        return n
-    end
-
-    function to_lower(c: u8): u8
-        if c >= 65 and c <= 90 then
-            return c + 32
-        end
-        return c
-    end
-
-    function streq_ci(a: *const u8, alen: u32, b: *const u8, blen: u32): bool
-        if alen ~= blen or alen == 0 then
-            return false
-        end
-        local i: u32 = 0
-        while i < alen do
-            if to_lower(a[i]) ~= to_lower(b[i]) then
-                return false
-            end
-            i += 1
-        end
-        return true
-    end
-
-    function starts_with_ci(text: *const u8, tlen: u32, pfx: *const u8, plen: u32): bool
-        if plen == 0 or tlen < plen then
-            return false
-        end
-        local i: u32 = 0
-        while i < plen do
-            if to_lower(text[i]) ~= to_lower(pfx[i]) then
-                return false
-            end
-            i += 1
-        end
-        return true
-    end
-
     function set_pin_app_id(item: *PinItem, s: *const u8, n: u32)
-        item.app_id_len = copy_bytes(&item.app_id[0], 32, s, n)
+        item.app_id_len = ui.copy_bytes(&item.app_id[0], 32, s, n)
     end
 
     function set_pin_title(item: *PinItem, s: *const u8, n: u32)
-        item.title_len = copy_bytes(&item.title[0], 32, s, n)
+        item.title_len = ui.copy_bytes(&item.title[0], 32, s, n)
     end
 
     function set_pin_icon(item: *PinItem, s: *const u8, n: u32)
-        item.icon_len = copy_bytes(&item.icon[0], 32, s, n)
+        item.icon_len = ui.copy_bytes(&item.icon[0], 32, s, n)
     end
 
     function set_pin_path(item: *PinItem, s: *const u8, n: u32)
-        item.path_len = copy_bytes(&item.path[0], 64, s, n)
+        item.path_len = ui.copy_bytes(&item.path[0], 64, s, n)
     end
 
     export function desired_width_pt(st: *const DockState): u32
@@ -468,8 +236,7 @@ _gfx_vec_render:
         st.catalog_count = 0
         st.dirty = 1
 
-        local i: u32 = 0
-        while i < MAX_PINS do
+        for i in 0 ..< MAX_PINS do
             st.pins[i].run_state = 0
             st.pins[i].surface_id = 0
             st.pins[i].is_custom = 0
@@ -480,7 +247,6 @@ _gfx_vec_render:
             st.pins[i].title_len = 0
             st.pins[i].icon_len = 0
             st.pins[i].path_len = 0
-            i += 1
         end
 
         // 0: Terminal
@@ -525,25 +291,6 @@ _gfx_vec_render:
         st.dirty = 1
     end
 
-    function contains_ci(hay: *const u8, hlen: u32, needle: *const u8, nlen: u32): bool
-        if nlen == 0 or nlen > hlen then return false end
-        local start: u32 = 0
-        while start + nlen <= hlen do
-            local j: u32 = 0
-            local ok: bool = true
-            while j < nlen do
-                if to_lower(hay[start + j]) ~= to_lower(needle[j]) then
-                    ok = false
-                    break
-                end
-                j += 1
-            end
-            if ok then return true end
-            start += 1
-        end
-        return false
-    end
-
     function copy_pin(dst: *PinItem, src: *const PinItem)
         dst.run_state = src.run_state
         dst.surface_id = src.surface_id
@@ -551,10 +298,10 @@ _gfx_vec_render:
         dst.is_transient = src.is_transient
         dst.window_count = src.window_count
         dst.is_minimized = src.is_minimized
-        dst.app_id_len = copy_bytes(&dst.app_id[0], 32, &src.app_id[0], src.app_id_len)
-        dst.title_len = copy_bytes(&dst.title[0], 32, &src.title[0], src.title_len)
-        dst.icon_len = copy_bytes(&dst.icon[0], 32, &src.icon[0], src.icon_len)
-        dst.path_len = copy_bytes(&dst.path[0], 64, &src.path[0], src.path_len)
+        dst.app_id_len = ui.copy_bytes(&dst.app_id[0], 32, &src.app_id[0], src.app_id_len)
+        dst.title_len = ui.copy_bytes(&dst.title[0], 32, &src.title[0], src.title_len)
+        dst.icon_len = ui.copy_bytes(&dst.icon[0], 32, &src.icon[0], src.icon_len)
+        dst.path_len = ui.copy_bytes(&dst.path[0], 64, &src.path[0], src.path_len)
     end
 
     function resolve_transient_meta(st: *const DockState, dst: *PinItem, ws: *const proto.WindowSummary)
@@ -562,15 +309,14 @@ _gfx_vec_render:
         set_pin_icon(dst, "application-default-icon", 24)
         dst.path_len = 0
 
-        // Search cached AppCatalog by exact/prefix name or app_id suffix match (e.g. "groudon.calculator" -> "Calculator")
-        local ci: u32 = 0
-        while ci < st.catalog_count do
+        // Search cached AppCatalog by exact/prefix name or app_id suffix match
+        for ci in 0 ..< st.catalog_count do
             local hit: bool = false
-            if starts_with_ci(&ws.title[0], ws.title_len as u32, &st.catalog[ci].name[0], st.catalog[ci].name_len) then
+            if ui.starts_with_ci(&ws.title[0], ws.title_len as u32, &st.catalog[ci].name[0], st.catalog[ci].name_len) then
                 hit = true
-            elseif contains_ci(&ws.app_id[0], ws.app_id_len as u32, &st.catalog[ci].name[0], st.catalog[ci].name_len) then
+            elseif ui.contains_ci(&ws.app_id[0], ws.app_id_len as u32, &st.catalog[ci].name[0], st.catalog[ci].name_len) then
                 hit = true
-            elseif contains_ci(&st.catalog[ci].path[0], st.catalog[ci].path_len, &ws.title[0], ws.title_len as u32) then
+            elseif ui.contains_ci(&st.catalog[ci].path[0], st.catalog[ci].path_len, &ws.title[0], ws.title_len as u32) then
                 hit = true
             end
             if hit then
@@ -585,20 +331,19 @@ _gfx_vec_render:
                 end
                 return
             end
-            ci += 1
         end
 
         // Built-in icon fallbacks for common unpinned system apps if catalog hasn't arrived yet
-        if contains_ci(&ws.app_id[0], ws.app_id_len as u32, "calculator", 10) or starts_with_ci(&ws.title[0], ws.title_len as u32, "Calculator", 10) then
+        if ui.contains_ci(&ws.app_id[0], ws.app_id_len as u32, "calculator", 10) or ui.starts_with_ci(&ws.title[0], ws.title_len as u32, "Calculator", 10) then
             set_pin_icon(dst, "accessories-calculator", 22)
             set_pin_path(dst, "/apps/Calculator.app", 20)
-        elseif contains_ci(&ws.app_id[0], ws.app_id_len as u32, "monitor", 7) or starts_with_ci(&ws.title[0], ws.title_len as u32, "System Monitor", 14) then
+        elseif ui.contains_ci(&ws.app_id[0], ws.app_id_len as u32, "monitor", 7) or ui.starts_with_ci(&ws.title[0], ws.title_len as u32, "System Monitor", 14) then
             set_pin_icon(dst, "utilities-system-monitor", 24)
             set_pin_path(dst, "/apps/Monitor.app", 17)
-        elseif contains_ci(&ws.app_id[0], ws.app_id_len as u32, "viewer", 6) or starts_with_ci(&ws.title[0], ws.title_len as u32, "Image", 5) then
+        elseif ui.contains_ci(&ws.app_id[0], ws.app_id_len as u32, "viewer", 6) or ui.starts_with_ci(&ws.title[0], ws.title_len as u32, "Image", 5) then
             set_pin_icon(dst, "image-viewer", 12)
             set_pin_path(dst, "/apps/Viewer.app", 16)
-        elseif contains_ci(&ws.app_id[0], ws.app_id_len as u32, "onboarding", 10) or starts_with_ci(&ws.title[0], ws.title_len as u32, "Welcome", 7) then
+        elseif ui.contains_ci(&ws.app_id[0], ws.app_id_len as u32, "onboarding", 10) or ui.starts_with_ci(&ws.title[0], ws.title_len as u32, "Welcome", 7) then
             set_pin_icon(dst, "preferences-desktop-wallpaper", 29)
             set_pin_path(dst, "/apps/Onboarding.app", 20)
         end
@@ -622,24 +367,21 @@ _gfx_vec_render:
         local prev_pin_count: u32 = st.pin_count
 
         // Clear previous running indicators & multi-window counts
-        local pi: u32 = 0
-        while pi < st.pin_count do
+        for pi in 0 ..< st.pin_count do
             st.pins[pi].run_state = 0
             st.pins[pi].surface_id = 0
             st.pins[pi].window_count = 0
             st.pins[pi].is_minimized = 0
-            pi += 1
         end
 
-        // Match each WindowSummary against pinned/existing dock items, or dynamically append transient slot!
+        // Match each WindowSummary against pinned/existing dock items, or dynamically append transient slot
         local wcnt: u32 = hdr.window_count
         if wcnt > (proto.MAX_WINDOW_LIST as u32) then
             wcnt = proto.MAX_WINDOW_LIST as u32
         end
         local base_off: u32 = sizeof(proto.WindowListHeader) as u32
         local stride: u32 = sizeof(proto.WindowSummary) as u32
-        local wi: u32 = 0
-        while wi < wcnt do
+        for wi in 0 ..< wcnt do
             local off: u32 = base_off + wi * stride
             if off + stride > msg_len then break end
             local ws: *const proto.WindowSummary = (((msg_ptr as u64) + (off as u64)) as *const proto.WindowSummary)
@@ -648,12 +390,11 @@ _gfx_vec_render:
             if (ws.states & (proto.STATE_MINIMIZED as u32)) ~= 0 then is_min = 1 end
 
             local found: bool = false
-            pi = 0
-            while pi < st.pin_count do
+            for pi in 0 ..< st.pin_count do
                 local matched: bool = false
-                if ws.app_id_len > 0 and streq_ci(&ws.app_id[0], ws.app_id_len as u32, &st.pins[pi].app_id[0], st.pins[pi].app_id_len) then
+                if ws.app_id_len > 0 and ui.streq_ci(&ws.app_id[0], ws.app_id_len as u32, &st.pins[pi].app_id[0], st.pins[pi].app_id_len) then
                     matched = true
-                elseif ws.title_len > 0 and starts_with_ci(&ws.title[0], ws.title_len as u32, &st.pins[pi].title[0], st.pins[pi].title_len) then
+                elseif ws.title_len > 0 and ui.starts_with_ci(&ws.title[0], ws.title_len as u32, &st.pins[pi].title[0], st.pins[pi].title_len) then
                     matched = true
                 end
                 if matched then
@@ -670,7 +411,6 @@ _gfx_vec_render:
                     end
                     break
                 end
-                pi += 1
             end
 
             // Dynamically append running unpinned app (up to MAX_PINS = 12)
@@ -695,20 +435,17 @@ _gfx_vec_render:
                 resolve_transient_meta(st, &st.pins[idx], ws)
                 st.pin_count += 1
             end
-            wi += 1
         end
 
         // Remove closed transient slots cleanly
         local write_i: u32 = 0
-        pi = 0
-        while pi < st.pin_count do
+        for pi in 0 ..< st.pin_count do
             if st.pins[pi].is_transient == 0 or st.pins[pi].window_count > 0 then
                 if write_i ~= pi then
                     copy_pin(&st.pins[write_i], &st.pins[pi])
                 end
                 write_i += 1
             end
-            pi += 1
         end
         st.pin_count = write_i
         if st.ctx_item >= (st.pin_count as i32) then
@@ -718,7 +455,7 @@ _gfx_vec_render:
 
         st.dirty = 1
 
-        // Resize dock width immediately if running unpinned apps were added or closed!
+        // Resize dock width immediately if running unpinned apps were added or closed
         if st.pin_count ~= prev_pin_count then
             st.width_pt = desired_width_pt(st) as i32
             st.height_pt = desired_height_pt(st) as i32
@@ -758,21 +495,19 @@ _gfx_vec_render:
         local base_off: u32 = sizeof(proto.AppCatalogHeader) as u32
         local stride: u32 = sizeof(proto.AppCatalogEntry) as u32
         local out_c: u32 = 0
-        local i: u32 = 0
-        while i < cnt do
+        for i in 0 ..< cnt do
             local off: u32 = base_off + i * stride
             if off + stride > msg_len then break end
             local ent: *const proto.AppCatalogEntry = (((msg_ptr as u64) + (off as u64)) as *const proto.AppCatalogEntry)
-            st.catalog[out_c].name_len = copy_bytes(&st.catalog[out_c].name[0], 32, &ent.name[0], ent.name_len as u32)
-            st.catalog[out_c].icon_len = copy_bytes(&st.catalog[out_c].icon[0], 32, &ent.icon[0], ent.icon_len as u32)
-            st.catalog[out_c].path_len = copy_bytes(&st.catalog[out_c].path[0], 48, &ent.path[0], ent.path_len as u32)
+            st.catalog[out_c].name_len = ui.copy_bytes(&st.catalog[out_c].name[0], 32, &ent.name[0], ent.name_len as u32)
+            st.catalog[out_c].icon_len = ui.copy_bytes(&st.catalog[out_c].icon[0], 32, &ent.icon[0], ent.icon_len as u32)
+            st.catalog[out_c].path_len = ui.copy_bytes(&st.catalog[out_c].path[0], 48, &ent.path[0], ent.path_len as u32)
             st.catalog[out_c]._pad = 0
             out_c += 1
 
-            local pi: u32 = 0
-            while pi < st.pin_count do
-                if streq_ci(&ent.name[0], ent.name_len as u32, &st.pins[pi].title[0], st.pins[pi].title_len) or
-                   starts_with_ci(&st.pins[pi].title[0], st.pins[pi].title_len, &ent.name[0], ent.name_len as u32) then
+            for pi in 0 ..< st.pin_count do
+                local name_hit: bool = (ent.name_len > 0 and ui.streq_ci(&ent.name[0], ent.name_len as u32, &st.pins[pi].title[0], st.pins[pi].title_len))
+                if name_hit or ui.starts_with_ci(&st.pins[pi].title[0], st.pins[pi].title_len, &ent.name[0], ent.name_len as u32) then
                     if ent.icon_len > 0 then
                         set_pin_icon(&st.pins[pi], &ent.icon[0], ent.icon_len as u32)
                         st.dirty = 1
@@ -782,9 +517,7 @@ _gfx_vec_render:
                     end
                     break
                 end
-                pi += 1
             end
-            i += 1
         end
         st.catalog_count = out_c
     end
@@ -800,7 +533,7 @@ _gfx_vec_render:
             return ACTION_ACTIVATE_WINDOW
         end
         out_act.kind = ACTION_LAUNCH_APP
-        out_act.path_len = copy_bytes(&out_act.path[0], 64, &st.pins[slot_idx].path[0], st.pins[slot_idx].path_len)
+        out_act.path_len = ui.copy_bytes(&out_act.path[0], 64, &st.pins[slot_idx].path[0], st.pins[slot_idx].path_len)
         return ACTION_LAUNCH_APP
     end
 
@@ -810,12 +543,10 @@ _gfx_vec_render:
         if path_len == 0 or st.pin_count >= MAX_PINS then
             return ACTION_NONE
         end
-        local i: u32 = 0
-        while i < st.pin_count do
-            if streq_ci(&st.pins[i].path[0], st.pins[i].path_len, path_ptr, path_len) then
+        for i in 0 ..< st.pin_count do
+            if ui.streq_ci(&st.pins[i].path[0], st.pins[i].path_len, path_ptr, path_len) then
                 return ACTION_NONE
             end
-            i += 1
         end
 
         local idx: u32 = st.pin_count
@@ -829,10 +560,8 @@ _gfx_vec_render:
         set_pin_icon(&st.pins[idx], "application-default-icon", 24)
 
         local start: u32 = 0
-        i = 0
-        while i < path_len do
+        for i in 0 ..< path_len do
             if path_ptr[i] == 47 then start = i + 1 end
-            i += 1
         end
         local end_pos: u32 = path_len
         if end_pos >= start + 4 then
@@ -856,10 +585,8 @@ _gfx_vec_render:
 
     function remove_pin_at(st: *DockState, idx: u32)
         if idx >= st.pin_count or st.pin_count <= 1 then return end
-        local i: u32 = idx
-        while i + 1 < st.pin_count do
+        for i in idx ..< (st.pin_count - 1) do
             copy_pin(&st.pins[i], &st.pins[i + 1])
-            i += 1
         end
         st.pin_count -= 1
         st.width_pt = desired_width_pt(st) as i32
@@ -874,13 +601,11 @@ _gfx_vec_render:
         if y < cy or y >= (cy + (DOCK_CAPSULE_H_PT as i32)) then
             return ITEM_NONE
         end
-        local i: u32 = 0
-        while i < st.pin_count do
+        for i in 0 ..< st.pin_count do
             local ix: i32 = PAD_X_PT + (i as i32) * ITEM_PITCH_PT
             if x >= ix and x < (ix + ITEM_W_PT) then
                 return i as i32
             end
-            i += 1
         end
         local mx: i32 = PAD_X_PT + (st.pin_count as i32) * ITEM_PITCH_PT + DIVIDER_W_PT
         if x >= mx and x < (mx + ITEM_W_PT) then
@@ -936,16 +661,15 @@ _gfx_vec_render:
         // If right-click context menu is open, handle menu hover/clicks first
         if st.ctx_item ~= ITEM_NONE then
             local ch: i32 = hit_test_ctx(st, x, y)
-            if kind == proto.POINTER_MOVE or kind == proto.POINTER_ENTER then
+            match kind
+            when proto.POINTER_MOVE, proto.POINTER_ENTER then
                 if ch ~= st.ctx_hover then
                     st.ctx_hover = ch
                     st.dirty = 1
                 end
                 return ACTION_NONE
-            end
-            if kind == proto.POINTER_DOWN then
+            when proto.POINTER_DOWN then
                 if ch < 0 then
-                    // Click outside context menu dismisses it cleanly
                     st.ctx_item = ITEM_NONE
                     st.ctx_hover = -1
                     st.pressed_item = ITEM_NONE
@@ -957,112 +681,105 @@ _gfx_vec_render:
                     return ACTION_RESIZE_DOCK
                 end
                 return ACTION_NONE
-            end
-            if kind == proto.POINTER_UP and button == 1 then
-                local idx: u32 = st.ctx_item as u32
-                st.ctx_item = ITEM_NONE
-                st.ctx_hover = -1
-                st.height_pt = DOCK_IDLE_H_PT as i32
-                st.dirty = 1
+            when proto.POINTER_UP then
+                if button == 1 then
+                    local idx: u32 = st.ctx_item as u32
+                    st.ctx_item = ITEM_NONE
+                    st.ctx_hover = -1
+                    st.height_pt = DOCK_IDLE_H_PT as i32
+                    st.dirty = 1
 
-                if ch == 0 and idx < st.pin_count then
-                    // New Window -> launch fresh app instance (host also collapses dock height!)
-                    out_act.kind = ACTION_LAUNCH_APP
-                    out_act.width_pt = st.width_pt as u32
-                    out_act.height_pt = DOCK_IDLE_H_PT
-                    out_act.path_len = copy_bytes(&out_act.path[0], 64, &st.pins[idx].path[0], st.pins[idx].path_len)
-                    return ACTION_LAUNCH_APP
-                elseif ch == 1 and idx < st.pin_count then
-                    // Keep in Dock (for transient running app) / Remove from Dock (for pinned custom app)
-                    if st.pins[idx].is_transient ~= 0 then
-                        st.pins[idx].is_transient = 0
-                        st.pins[idx].is_custom = 1
-                    elseif st.pins[idx].is_custom ~= 0 then
-                        if st.pins[idx].window_count > 0 then
-                            st.pins[idx].is_custom = 0
-                            st.pins[idx].is_transient = 1
-                        else
-                            remove_pin_at(st, idx)
+                    if idx < st.pin_count then
+                        match ch
+                        when 0 then
+                            out_act.kind = ACTION_LAUNCH_APP
+                            out_act.width_pt = st.width_pt as u32
+                            out_act.height_pt = DOCK_IDLE_H_PT
+                            out_act.path_len = ui.copy_bytes(&out_act.path[0], 64, &st.pins[idx].path[0], st.pins[idx].path_len)
+                            return ACTION_LAUNCH_APP
+                        when 1 then
+                            if st.pins[idx].is_transient ~= 0 then
+                                st.pins[idx].is_transient = 0
+                                st.pins[idx].is_custom = 1
+                            elseif st.pins[idx].is_custom ~= 0 then
+                                if st.pins[idx].window_count > 0 then
+                                    st.pins[idx].is_custom = 0
+                                    st.pins[idx].is_transient = 1
+                                else
+                                    remove_pin_at(st, idx)
+                                end
+                            end
+                        when 2 then
+                            if st.pins[idx].run_state ~= 0 and st.pins[idx].surface_id ~= 0 then
+                                out_act.kind = ACTION_CLOSE_WINDOW
+                                out_act.surface_id = st.pins[idx].surface_id
+                                out_act.width_pt = st.width_pt as u32
+                                out_act.height_pt = DOCK_IDLE_H_PT
+                                return ACTION_CLOSE_WINDOW
+                            end
                         end
                     end
                     out_act.kind = ACTION_RESIZE_DOCK
                     out_act.width_pt = st.width_pt as u32
                     out_act.height_pt = DOCK_IDLE_H_PT
                     return ACTION_RESIZE_DOCK
-                elseif ch == 2 and idx < st.pin_count and st.pins[idx].run_state ~= 0 and st.pins[idx].surface_id ~= 0 then
-                    // Close Window
-                    out_act.kind = ACTION_CLOSE_WINDOW
-                    out_act.surface_id = st.pins[idx].surface_id
-                    out_act.width_pt = st.width_pt as u32
-                    out_act.height_pt = DOCK_IDLE_H_PT
-                    return ACTION_CLOSE_WINDOW
                 end
-                out_act.kind = ACTION_RESIZE_DOCK
-                out_act.width_pt = st.width_pt as u32
-                out_act.height_pt = DOCK_IDLE_H_PT
-                return ACTION_RESIZE_DOCK
             end
             return ACTION_NONE
         end
 
         local hi: i32 = hit_test_dock(st, x, y)
-        if kind == proto.POINTER_MOVE or kind == proto.POINTER_ENTER then
+        match kind
+        when proto.POINTER_MOVE, proto.POINTER_ENTER then
             if hi ~= st.hover_item then
                 st.hover_item = hi
                 st.dirty = 1
             end
             return ACTION_NONE
-        end
-
-        // Right-click on any pinned dock icon opens context menu cleanly above icon!
-        if kind == proto.POINTER_DOWN and button == 2 then
-            if hi >= 0 and (hi as u32) < st.pin_count then
-                st.ctx_item = hi
-                st.ctx_hover = -1
-                st.hover_item = ITEM_NONE
+        when proto.POINTER_DOWN then
+            if button == 2 then
+                if hi >= 0 and (hi as u32) < st.pin_count then
+                    st.ctx_item = hi
+                    st.ctx_hover = -1
+                    st.hover_item = ITEM_NONE
+                    st.pressed_item = ITEM_NONE
+                    st.height_pt = DOCK_MENU_H_PT as i32
+                    st.dirty = 1
+                    out_act.kind = ACTION_RESIZE_DOCK
+                    out_act.width_pt = st.width_pt as u32
+                    out_act.height_pt = DOCK_MENU_H_PT
+                    return ACTION_RESIZE_DOCK
+                end
+            elseif button == 1 then
+                st.pressed_item = hi
+            end
+            return ACTION_NONE
+        when proto.POINTER_UP then
+            if button == 1 then
+                local pi: i32 = st.pressed_item
                 st.pressed_item = ITEM_NONE
-                st.height_pt = DOCK_MENU_H_PT as i32
-                st.dirty = 1
-                out_act.kind = ACTION_RESIZE_DOCK
-                out_act.width_pt = st.width_pt as u32
-                out_act.height_pt = DOCK_MENU_H_PT
-                return ACTION_RESIZE_DOCK
-            end
-            return ACTION_NONE
-        end
-
-        if kind == proto.POINTER_DOWN and button == 1 then
-            st.pressed_item = hi
-            return ACTION_NONE
-        end
-
-        if kind == proto.POINTER_UP and button == 1 then
-            local pi: i32 = st.pressed_item
-            st.pressed_item = ITEM_NONE
-            if pi == ITEM_NONE or pi ~= hi then
-                return ACTION_NONE
-            end
-
-            if pi == ITEM_MULTITASK then
-                out_act.kind = ACTION_TOGGLE_OVERVIEW
-                return ACTION_TOGGLE_OVERVIEW
-            end
-
-            if pi >= 0 and (pi as u32) < st.pin_count then
-                local idx: u32 = pi as u32
-                if st.pins[idx].run_state == 2 and st.pins[idx].window_count <= 1 and st.pins[idx].is_minimized == 0 and st.pins[idx].surface_id ~= 0 then
-                    // Clicking an already-focused single-window dock icon minimizes it cleanly!
-                    out_act.kind = ACTION_MINIMIZE_WINDOW
-                    out_act.surface_id = st.pins[idx].surface_id
-                    return ACTION_MINIMIZE_WINDOW
-                elseif st.pins[idx].run_state ~= 0 and st.pins[idx].surface_id ~= 0 then
-                    out_act.kind = ACTION_ACTIVATE_WINDOW
-                    out_act.surface_id = st.pins[idx].surface_id
-                    return ACTION_ACTIVATE_WINDOW
-                elseif st.pins[idx].path_len > 0 then
-                    out_act.kind = ACTION_LAUNCH_APP
-                    out_act.path_len = copy_bytes(&out_act.path[0], 64, &st.pins[idx].path[0], st.pins[idx].path_len)
-                    return ACTION_LAUNCH_APP
+                if pi == ITEM_NONE or pi ~= hi then
+                    return ACTION_NONE
+                end
+                if pi == ITEM_MULTITASK then
+                    out_act.kind = ACTION_TOGGLE_OVERVIEW
+                    return ACTION_TOGGLE_OVERVIEW
+                end
+                if pi >= 0 and (pi as u32) < st.pin_count then
+                    local idx: u32 = pi as u32
+                    if st.pins[idx].run_state == 2 and st.pins[idx].window_count <= 1 and st.pins[idx].is_minimized == 0 and st.pins[idx].surface_id ~= 0 then
+                        out_act.kind = ACTION_MINIMIZE_WINDOW
+                        out_act.surface_id = st.pins[idx].surface_id
+                        return ACTION_MINIMIZE_WINDOW
+                    elseif st.pins[idx].run_state ~= 0 and st.pins[idx].surface_id ~= 0 then
+                        out_act.kind = ACTION_ACTIVATE_WINDOW
+                        out_act.surface_id = st.pins[idx].surface_id
+                        return ACTION_ACTIVATE_WINDOW
+                    elseif st.pins[idx].path_len > 0 then
+                        out_act.kind = ACTION_LAUNCH_APP
+                        out_act.path_len = ui.copy_bytes(&out_act.path[0], 64, &st.pins[idx].path[0], st.pins[idx].path_len)
+                        return ACTION_LAUNCH_APP
+                    end
                 end
             end
         end
@@ -1074,169 +791,7 @@ _gfx_vec_render:
     // 1:1 elementary OS 8 Floating Frosted Capsule + Tooltip + Context Menu Renderer
     // ========================================================================
 
-    function set_rect(r: *BoxRect, x: i32, y: i32, w: i32, h: i32)
-        r.x = x
-        r.y = y
-        r.w = w
-        r.h = h
-    end
-
-    function fill_box(s: *blit.BlitSurface, r: *const BoxRect, rad: i32, fill_c: u32)
-        if r.w <= 0 or r.h <= 0 then return end
-        local spec: surf.RoundedBoxSpec
-        spec.x = r.x
-        spec.y = r.y
-        spec.width = r.w
-        spec.height = r.h
-        spec.radius_px = rad
-        spec._pad = 0
-        spec.fill_top = fill_c
-        spec.fill_bottom = fill_c
-        spec.border_color = 0
-        spec.highlight_color = 0
-        _gfx_draw_rounded(s, &spec)
-    end
-
-    function draw_card(s: *blit.BlitSurface, r: *const BoxRect, rad: i32, fill_c: u32, border_c: u32, hi_c: u32)
-        if r.w <= 0 or r.h <= 0 then return end
-        local spec: surf.RoundedBoxSpec
-        spec.x = r.x
-        spec.y = r.y
-        spec.width = r.w
-        spec.height = r.h
-        spec.radius_px = rad
-        spec._pad = 0
-        spec.fill_top = fill_c
-        spec.fill_bottom = fill_c
-        spec.border_color = border_c
-        spec.highlight_color = hi_c
-        _gfx_draw_bordered(s, &spec)
-    end
-
-    function draw_text(env: *const RenderEnv, r: *const BoxRect, ts: *const TextStyle, ptr: *const u8, len: u64)
-        if (env.fonts as u64) == 0 or len == 0 then return end
-        local ppem_q6: u32 = ((ts.size_pt * ts.scale_q16) + 512) >> 10
-        local lm: font.LineMetrics
-        local asc: i32 = (ppem_q6 >> 6) as i32
-        local lh: i32 = asc + 4
-        if _gfx_line_metrics(env.fonts, ts.face, ppem_q6, &lm) == 0 then
-            asc = lm.ascent_px
-            if lm.line_h_px > 0 then lh = lm.line_h_px end
-        end
-        local base_y: i32 = r.y + ((r.h - lh) >> 1) + asc
-
-        local dp: font.DrawParams
-        dp.face = ts.face
-        dp.ppem_q6 = ppem_q6
-        dp.x_q6 = 0
-        dp.base_y = base_y
-        dp.fg_argb = ts.fg
-        dp.flags = 0
-        dp.cell_w = 0
-        dp._pad = 0
-
-        local tx: i32 = r.x
-        if (ts.flags & 2) ~= 0 then
-            local tw_px: i32 = _gfx_measure_text(env.fonts, &dp, ptr, len) >> 6
-            tx = r.x + ((r.w - tw_px) >> 1)
-        end
-        dp.x_q6 = tx << 6
-        _gfx_draw_text(env.fonts, env.surface, &dp, ptr, len)
-    end
-
-    function draw_icon(env: *const RenderEnv, r: *const BoxRect, name: *const u8, nlen: u64, tint_argb: u32)
-        if (env.icons_pack as u64) == 0 or env.icons_len == 0 or (env.scratch as u64) == 0 or env.scratch_len == 0 then
-            return
-        end
-        local entry: vec.PackEntry
-        if _gfx_pack_find(env.icons_pack, env.icons_len, name, nlen, &entry) ~= 0 then
-            if _gfx_pack_find(env.icons_pack, env.icons_len, "application-default-icon", 24, &entry) ~= 0 then
-                return
-            end
-        end
-        local rspec: vec.RenderSpec
-        rspec.src_ptr = entry.payload_ptr
-        rspec.src_len = entry.payload_len as u64
-        rspec.scratch_ptr = env.scratch as u64
-        rspec.scratch_len = env.scratch_len
-        rspec.dst_x = r.x
-        rspec.dst_y = r.y
-        rspec.dst_width = r.w
-        rspec.dst_height = r.h
-        if ((entry.flags as u32) & (vec.PACK_FLAG_SYMBOLIC as u32)) ~= 0 then
-            rspec.tint_argb = tint_argb
-        else
-            rspec.tint_argb = 0
-        end
-        if (entry.kind as u32) == (vec.PACK_KIND_DEFLATE as u32) then
-            rspec.flags = vec.RENDER_DEFLATE as u32
-        else
-            rspec.flags = 0
-        end
-        rspec.out_diag = 0
-        _gfx_vec_render(env.surface, &rspec)
-    end
-
-    function put_px_blend(s: *blit.BlitSurface, x: i32, y: i32, argb: u32)
-        if x < 0 or y < 0 or x >= (s.width as i32) or y >= (s.height as i32) then return end
-        local idx: u64 = ((y as u64) * (s.stride_px as u64)) + (x as u64)
-        local pixels: *u32 = s.pixels as *u32
-        local a: u32 = (argb >> 24) & 0xFF
-        if a >= 250 then
-            pixels[idx] = argb
-            return
-        end
-        if a == 0 then return end
-        local dst: u32 = pixels[idx]
-        local da: u32 = (dst >> 24) & 0xFF
-        if da == 0 then
-            pixels[idx] = argb
-            return
-        end
-        local ia: u32 = 255 - a
-        local oa: u32 = a + ((da * ia + 128) >> 8)
-        if oa > 255 then oa = 255 end
-        local sr: u32 = (argb >> 16) & 0xFF
-        local sg: u32 = (argb >> 8) & 0xFF
-        local sb: u32 = argb & 0xFF
-        local dr: u32 = (dst >> 16) & 0xFF
-        local dg: u32 = (dst >> 8) & 0xFF
-        local db: u32 = dst & 0xFF
-        local rr: u32 = (sr * a + dr * ia + 128) >> 8
-        local rg: u32 = (sg * a + dg * ia + 128) >> 8
-        local rb: u32 = (sb * a + db * ia + 128) >> 8
-        pixels[idx] = (oa << 24) | (rr << 16) | (rg << 8) | rb
-    end
-
-    // Crisp downward triangular arrow caret pointing directly at dock icon center
-    function draw_down_caret(s: *blit.BlitSurface, cx_px: i32, base_y_px: i32, h_px: i32, fill_c: u32, border_c: u32)
-        if h_px <= 0 then return end
-        // Erase the card's bottom 1px border directly above the caret base for a seamless join
-        local seam_hw: i32 = h_px - 1
-        if seam_hw > 0 then
-            local x: i32 = cx_px - seam_hw
-            while x <= (cx_px + seam_hw) do
-                put_px_blend(s, x, base_y_px - 1, fill_c)
-                x += 1
-            end
-        end
-        local row: i32 = 0
-        while row < h_px do
-            local y: i32 = base_y_px + row
-            local hw: i32 = (h_px - 1) - row
-            put_px_blend(s, cx_px - hw - 1, y, border_c)
-            put_px_blend(s, cx_px + hw + 1, y, border_c)
-            local x: i32 = cx_px - hw
-            while x <= (cx_px + hw) do
-                put_px_blend(s, x, y, fill_c)
-                x += 1
-            end
-            row += 1
-        end
-        put_px_blend(s, cx_px, base_y_px + h_px, border_c)
-    end
-
-    function render_tooltip_pill(st: *const DockState, env: *const RenderEnv, cap_y: i32)
+    function render_tooltip_pill(st: *const DockState, env: *const ui.RenderEnv, cap_y: i32)
         if st.hover_item == ITEM_NONE then return end
         local lbl_ptr: *const u8 = "Multitasking"
         local lbl_len: u32 = 12
@@ -1251,18 +806,15 @@ _gfx_vec_render:
         local pill_w: i32 = (lbl_len as i32) * 8 + 20
         if (env.fonts as u64) ~= 0 then
             local ppem_q6: u32 = ((12 * q) + 512) >> 10
-            local dp: font.DrawParams
-            dp.face = font.FACE_SANS_SEMIBOLD as u32
-            dp.ppem_q6 = ppem_q6
-            dp.x_q6 = 0
-            dp.base_y = 0
-            dp.fg_argb = 0xFFFFFFFF
-            dp.flags = 0
-            dp.cell_w = 0
-            dp._pad = 0
-            local tw_px: i32 = _gfx_measure_text(env.fonts, &dp, lbl_ptr, lbl_len as u64) >> 6
+            local dp: font.DrawParams = {
+                face = font.FACE_SANS_SEMIBOLD as u32,
+                ppem_q6 = ppem_q6,
+                fg_argb = 0xFFFFFFFF,
+                ..0
+            }
+            local tw_px: i32 = font.measure_text(env.fonts, &dp, lbl_ptr, lbl_len as u64) >> 6
             if tw_px > 0 and q > 0 then
-                local tw_pt: i32 = _gfx_udiv64((tw_px as u64) << 16, q as u64) as i32
+                local tw_pt: i32 = math.divide_unsigned_64((tw_px as u64) << 16, q as u64) as i32
                 if tw_pt > 0 then pill_w = tw_pt + 20 end
             end
         end
@@ -1277,162 +829,167 @@ _gfx_vec_render:
         local py: i32 = cap_y - 34
         if py < 2 then py = 2 end
 
-        local rx: i32 = sc(px, q)
-        local ry: i32 = sc(py, q)
-        local rw: i32 = sc1(pill_w, q)
-        local rh: i32 = sc1(24, q)
+        local rx: i32 = ui.scale_px(px, q)
+        local ry: i32 = ui.scale_px(py, q)
+        local rw: i32 = ui.scale_px_min1(pill_w, q)
+        local rh: i32 = ui.scale_px_min1(24, q)
 
-        local sh: effects.ShadowSpec
-        sh.x = rx
-        sh.y = ry
-        sh.width = rw
-        sh.height = rh
-        sh.corner_radius = sc1(6, q)
-        sh.offset_y = sc1(2, q)
-        sh.spread = sc1(6, q)
-        sh.alpha = 88
-        _gfx_draw_shadow(env.surface, &sh)
+        local sh: effects.ShadowSpec = {
+            x = rx,
+            y = ry,
+            width = rw,
+            height = rh,
+            corner_radius = ui.scale_px_min1(6, q),
+            offset_y = ui.scale_px_min1(2, q),
+            spread = ui.scale_px_min1(6, q),
+            alpha = 88
+        }
+        effects.draw_elevation_shadow(env.surface, &sh)
 
-        local r: BoxRect
-        set_rect(&r, rx, ry, rw, rh)
-        draw_card(env.surface, &r, sc1(6, q), 0xEB1A1A1A, 0x3AFFFFFF, 0x1AFFFFFF)
+        local r: ui.Rect = { x = rx, y = ry, w = rw, h = rh }
+        ui.draw_card(env.surface, &r, ui.scale_px_min1(6, q), 0xEB1A1A1A, 0x3AFFFFFF, 0x1AFFFFFF)
 
         // Crisp downward triangular caret pointing directly at the hovered icon center
         local cx_pt: i32 = icon_cx
         if cx_pt < (px + 10) then cx_pt = px + 10 end
         if cx_pt > (px + pill_w - 10) then cx_pt = px + pill_w - 10 end
-        draw_down_caret(env.surface, sc(cx_pt, q), ry + rh, sc1(6, q), 0xEB1A1A1A, 0x3AFFFFFF)
+        local caret: ui.CaretSpec = {
+            cx = ui.scale_px(cx_pt, q),
+            base_y = ry + rh,
+            height = ui.scale_px_min1(6, q),
+            dir = ui.CARET_DOWN,
+            fill = 0xEB1A1A1A,
+            border = 0x3AFFFFFF
+        }
+        ui.draw_caret(env.surface, &caret)
 
-        local ts: TextStyle
-        ts.face = font.FACE_SANS_SEMIBOLD as u32
-        ts.size_pt = 12
-        ts.scale_q16 = q
-        ts.fg = 0xFFFFFFFF
-        ts.flags = 2
-        draw_text(env, &r, &ts, lbl_ptr, lbl_len as u64)
+        local ts: ui.TextStyle = {
+            face = font.FACE_SANS_SEMIBOLD as u32,
+            size_pt = 12,
+            scale_q16 = q,
+            fg = 0xFFFFFFFF,
+            flags = ui.TEXT_CENTER
+        }
+        ui.draw_text(env, &r, &ts, lbl_ptr, lbl_len as u64)
     end
 
-    function render_ctx_menu(st: *const DockState, env: *const RenderEnv)
+    function render_ctx_menu(st: *const DockState, env: *const ui.RenderEnv)
         if st.ctx_item < 0 or (st.ctx_item as u32) >= st.pin_count then return end
         local idx: u32 = st.ctx_item as u32
         local q: u32 = st.scale_q16
         local mx: i32 = ctx_menu_x_pt(st)
         local my: i32 = ctx_menu_y_pt(st)
         local mh: i32 = ctx_menu_h_pt(st)
-        local is_dark: bool = (st.theme == (color.THEME_DARK as u32))
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local red500: u32 = _gfx_accent_shade(color.ACCENT_RED as u32, color.SHADE_500 as u32)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local red500: u32 = color.accent_shade(color.ACCENT_RED as u32, color.SHADE_500 as u32)
 
-        local bg: u32 = 0xFAF7F7F7
-        local border_c: u32 = 0x3A000000
-        local hi_c: u32 = 0xB8FFFFFF
-        local fg: u32 = 0xFF2E3436
-        local div_c: u32 = 0x20000000
-        if is_dark then
-            bg = 0xFA2C2C2C
-            border_c = 0x74000000
-            hi_c = 0x22FFFFFF
-            fg = 0xFFF2F2F2
-            div_c = 0x24FFFFFF
-        end
+        local pal: ui.PopoverPalette
+        ui.resolve_popover_palette(st.theme, accent500, &pal)
 
-        local rx: i32 = sc(mx, q)
-        local ry: i32 = sc(my, q)
-        local rw: i32 = sc1(CTX_W_PT, q)
-        local rh: i32 = sc1(mh, q)
+        local rx: i32 = ui.scale_px(mx, q)
+        local ry: i32 = ui.scale_px(my, q)
+        local rw: i32 = ui.scale_px_min1(CTX_W_PT, q)
+        local rh: i32 = ui.scale_px_min1(mh, q)
 
-        local sh: effects.ShadowSpec
-        sh.x = rx
-        sh.y = ry
-        sh.width = rw
-        sh.height = rh
-        sh.corner_radius = sc1(7, q)
-        sh.offset_y = sc1(4, q)
-        sh.spread = sc1(10, q)
-        sh.alpha = 104
-        _gfx_draw_shadow(env.surface, &sh)
+        local sh: effects.ShadowSpec = {
+            x = rx,
+            y = ry,
+            width = rw,
+            height = rh,
+            corner_radius = ui.scale_px_min1(7, q),
+            offset_y = ui.scale_px_min1(4, q),
+            spread = ui.scale_px_min1(10, q),
+            alpha = 104
+        }
+        effects.draw_elevation_shadow(env.surface, &sh)
 
-        local r: BoxRect
-        local ts: TextStyle
-        ts.face = font.FACE_SANS_MEDIUM as u32
-        ts.size_pt = 12
-        ts.scale_q16 = q
-        ts.flags = 0
+        local r: ui.Rect = { x = rx, y = ry, w = rw, h = rh }
+        local ts: ui.TextStyle = {
+            face = font.FACE_SANS_MEDIUM as u32,
+            size_pt = 12,
+            scale_q16 = q,
+            fg = pal.fg,
+            flags = 0
+        }
 
-        set_rect(&r, rx, ry, rw, rh)
-        draw_card(env.surface, &r, sc1(7, q), bg, border_c, hi_c)
+        ui.draw_card(env.surface, &r, ui.scale_px_min1(7, q), pal.bg, pal.border, pal.highlight)
 
         // Crisp downward triangular caret pointing directly at the right-clicked dock icon center
         local ix: i32 = item_x_pt(st, st.ctx_item)
         local cx_pt: i32 = ix + (ITEM_W_PT >> 1)
         if cx_pt < (mx + 12) then cx_pt = mx + 12 end
         if cx_pt > (mx + CTX_W_PT - 12) then cx_pt = mx + CTX_W_PT - 12 end
-        draw_down_caret(env.surface, sc(cx_pt, q), ry + rh, sc1(6, q), bg, border_c)
+        local caret: ui.CaretSpec = {
+            cx = ui.scale_px(cx_pt, q),
+            base_y = ry + rh,
+            height = ui.scale_px_min1(6, q),
+            dir = ui.CARET_DOWN,
+            fill = pal.bg,
+            border = pal.border
+        }
+        ui.draw_caret(env.surface, &caret)
 
         // Row 0: New Window
         if st.ctx_hover == 0 then
-            set_rect(&r, sc(mx + 6, q), sc(my + 6, q), sc1(CTX_W_PT - 12, q), sc1(CTX_ROW_H_PT, q))
-            fill_box(env.surface, &r, sc1(5, q), accent500)
+            ui.set_rect(&r, ui.scale_px(mx + 6, q), ui.scale_px(my + 6, q), ui.scale_px_min1(CTX_W_PT - 12, q), ui.scale_px_min1(CTX_ROW_H_PT, q))
+            ui.fill_box(env.surface, &r, ui.scale_px_min1(5, q), accent500)
             ts.fg = 0xFFFFFFFF
         else
-            ts.fg = fg
+            ts.fg = pal.fg
         end
-        set_rect(&r, sc(mx + 14, q), sc(my + 6, q), sc1(CTX_W_PT - 24, q), sc1(CTX_ROW_H_PT, q))
-        draw_text(env, &r, &ts, "New Window", 10)
+        ui.set_rect(&r, ui.scale_px(mx + 14, q), ui.scale_px(my + 6, q), ui.scale_px_min1(CTX_W_PT - 24, q), ui.scale_px_min1(CTX_ROW_H_PT, q))
+        ui.draw_text(env, &r, &ts, "New Window", 10)
 
-        // Row 1: Keep in Dock (for transient running apps) / Remove from Dock (for pinned apps)
+        // Row 1: Keep in Dock / Remove from Dock
         if st.ctx_hover == 1 then
-            set_rect(&r, sc(mx + 6, q), sc(my + 36, q), sc1(CTX_W_PT - 12, q), sc1(CTX_ROW_H_PT, q))
-            fill_box(env.surface, &r, sc1(5, q), accent500)
+            ui.set_rect(&r, ui.scale_px(mx + 6, q), ui.scale_px(my + 36, q), ui.scale_px_min1(CTX_W_PT - 12, q), ui.scale_px_min1(CTX_ROW_H_PT, q))
+            ui.fill_box(env.surface, &r, ui.scale_px_min1(5, q), accent500)
             ts.fg = 0xFFFFFFFF
         else
-            ts.fg = fg
+            ts.fg = pal.fg
         end
-        set_rect(&r, sc(mx + 14, q), sc(my + 36, q), sc1(CTX_W_PT - 24, q), sc1(CTX_ROW_H_PT, q))
+        ui.set_rect(&r, ui.scale_px(mx + 14, q), ui.scale_px(my + 36, q), ui.scale_px_min1(CTX_W_PT - 24, q), ui.scale_px_min1(CTX_ROW_H_PT, q))
         if st.pins[idx].is_transient ~= 0 then
-            draw_text(env, &r, &ts, "Keep in Dock", 12)
+            ui.draw_text(env, &r, &ts, "Keep in Dock", 12)
         elseif st.pins[idx].is_custom ~= 0 then
-            draw_text(env, &r, &ts, "Remove from Dock", 16)
+            ui.draw_text(env, &r, &ts, "Remove from Dock", 16)
         else
-            draw_text(env, &r, &ts, "Keep in Dock", 12)
+            ui.draw_text(env, &r, &ts, "Keep in Dock", 12)
         end
 
         // Optional Separator + Row 2: Close Window (when running)
         if ctx_menu_has_close(st) then
-            set_rect(&r, sc(mx + 10, q), sc(my + 70, q), sc1(CTX_W_PT - 20, q), sc1(1, q))
-            fill_box(env.surface, &r, 0, div_c)
+            ui.set_rect(&r, ui.scale_px(mx + 10, q), ui.scale_px(my + 70, q), ui.scale_px_min1(CTX_W_PT - 20, q), ui.scale_px_min1(1, q))
+            ui.fill_box(env.surface, &r, 0, pal.divider)
             if st.ctx_hover == 2 then
-                set_rect(&r, sc(mx + 6, q), sc(my + 76, q), sc1(CTX_W_PT - 12, q), sc1(CTX_ROW_H_PT, q))
-                fill_box(env.surface, &r, sc1(5, q), red500)
+                ui.set_rect(&r, ui.scale_px(mx + 6, q), ui.scale_px(my + 76, q), ui.scale_px_min1(CTX_W_PT - 12, q), ui.scale_px_min1(CTX_ROW_H_PT, q))
+                ui.fill_box(env.surface, &r, ui.scale_px_min1(5, q), red500)
                 ts.fg = 0xFFFFFFFF
             else
                 ts.fg = red500
             end
-            set_rect(&r, sc(mx + 14, q), sc(my + 76, q), sc1(CTX_W_PT - 24, q), sc1(CTX_ROW_H_PT, q))
-            draw_text(env, &r, &ts, "Close Window", 12)
+            ui.set_rect(&r, ui.scale_px(mx + 14, q), ui.scale_px(my + 76, q), ui.scale_px_min1(CTX_W_PT - 24, q), ui.scale_px_min1(CTX_ROW_H_PT, q))
+            ui.draw_text(env, &r, &ts, "Close Window", 12)
         end
     end
 
-    export function render(st: *const DockState, env: *const RenderEnv)
+    export function render(st: *const DockState, env: *const ui.RenderEnv)
         local s: *blit.BlitSurface = env.surface
         local q: u32 = st.scale_q16
         local w_px: i32 = s.width as i32
         local h_px: i32 = s.height as i32
         local is_dark: bool = (st.theme == (color.THEME_DARK as u32))
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
         local cap_y: i32 = capsule_y_pt(st)
 
         // 1. Clear full surface to transparent (reserves transparent top space for tooltips & menus + 6pt bottom float gap!)
         local total_px: u64 = (w_px as u64) * (h_px as u64)
         local pixels: *u32 = s.pixels as *u32
-        local pi: u64 = 0
-        while pi < total_px do
+        for pi in 0 ..< total_px do
             pixels[pi] = 0
-            pi += 1
         end
 
-        // 2. Floating frosted translucent glass capsule (floats 6pt above bottom edge: y = height - 64, h = 58)
-        // Porygon blurs the exact capsule backdrop behind this translucent glass via FLAG_BACKDROP_BLUR!
+        // 2. Floating frosted translucent glass capsule
         local cap_top: u32 = 0xB6FAFAFA
         local cap_bot: u32 = 0xAAEAEAEA
         local border_c: u32 = 0x3C000000
@@ -1452,49 +1009,50 @@ _gfx_vec_render:
             sh_alpha = 120
         end
 
-        local cap_x_px: i32 = sc(4, q)
-        local cap_y_px: i32 = sc(cap_y, q)
+        local cap_x_px: i32 = ui.scale_px(4, q)
+        local cap_y_px: i32 = ui.scale_px(cap_y, q)
         local cap_w_px: i32 = w_px - (cap_x_px << 1)
         if cap_w_px < 16 then cap_w_px = w_px end
-        local cap_h_px: i32 = sc1(DOCK_CAPSULE_H_PT as i32, q)
-        local cap_rad_px: i32 = sc1(DOCK_RADIUS_PT as i32, q)
+        local cap_h_px: i32 = ui.scale_px_min1(DOCK_CAPSULE_H_PT as i32, q)
+        local cap_rad_px: i32 = ui.scale_px_min1(DOCK_RADIUS_PT as i32, q)
 
         // Soft drop shadow beneath the floating capsule
-        local sh: effects.ShadowSpec
-        sh.x = cap_x_px
-        sh.y = cap_y_px
-        sh.width = cap_w_px
-        sh.height = cap_h_px
-        sh.corner_radius = cap_rad_px
-        sh.offset_y = sc1(2, q)
-        sh.spread = sc1(5, q)
-        sh.alpha = sh_alpha
-        _gfx_draw_shadow(s, &sh)
+        local sh: effects.ShadowSpec = {
+            x = cap_x_px,
+            y = cap_y_px,
+            width = cap_w_px,
+            height = cap_h_px,
+            corner_radius = cap_rad_px,
+            offset_y = ui.scale_px_min1(2, q),
+            spread = ui.scale_px_min1(5, q),
+            alpha = sh_alpha
+        }
+        effects.draw_elevation_shadow(s, &sh)
 
-        local cap: surf.RoundedBoxSpec
-        cap.x = cap_x_px
-        cap.y = cap_y_px
-        cap.width = cap_w_px
-        cap.height = cap_h_px
-        cap.radius_px = cap_rad_px
-        cap._pad = 0
-        cap.fill_top = cap_top
-        cap.fill_bottom = cap_bot
-        cap.border_color = border_c
-        cap.highlight_color = hi_c
-        _gfx_draw_bordered(s, &cap)
+        local cap: surf.RoundedBoxSpec = {
+            x = cap_x_px,
+            y = cap_y_px,
+            width = cap_w_px,
+            height = cap_h_px,
+            radius_px = cap_rad_px,
+            fill_top = cap_top,
+            fill_bottom = cap_bot,
+            border_color = border_c,
+            highlight_color = hi_c,
+            ..0
+        }
+        surf.draw_bordered_box(s, &cap)
 
-        local r: BoxRect
+        local r: ui.Rect
 
         // 3. Render pinned & dynamic running unpinned app icons + hover highlight + up to 3 running dots
-        local i: u32 = 0
-        while i < st.pin_count do
+        for i in 0 ..< st.pin_count do
             local ix_pt: i32 = PAD_X_PT + (i as i32) * ITEM_PITCH_PT
             local is_hov: bool = (st.hover_item == (i as i32)) or (st.ctx_item == (i as i32))
 
             if is_hov then
-                set_rect(&r, sc(ix_pt, q), sc(cap_y + 4, q), sc1(ITEM_W_PT, q), sc1(46, q))
-                fill_box(s, &r, sc1(9, q), hov_c)
+                ui.set_rect(&r, ui.scale_px(ix_pt, q), ui.scale_px(cap_y + 4, q), ui.scale_px_min1(ITEM_W_PT, q), ui.scale_px_min1(46, q))
+                ui.fill_box(s, &r, ui.scale_px_min1(9, q), hov_c)
             end
 
             local ico_pt: i32 = ICON_NOMINAL_PT
@@ -1504,10 +1062,10 @@ _gfx_vec_render:
                 iy_pt = cap_y + 4
             end
             local ico_x_pt: i32 = ix_pt + ((ITEM_W_PT - ico_pt) >> 1)
-            set_rect(&r, sc(ico_x_pt, q), sc(iy_pt, q), sc1(ico_pt, q), sc1(ico_pt, q))
-            draw_icon(env, &r, &st.pins[i].icon[0], st.pins[i].icon_len as u64, 0xFFFFFFFF)
+            ui.set_rect(&r, ui.scale_px(ico_x_pt, q), ui.scale_px(iy_pt, q), ui.scale_px_min1(ico_pt, q), ui.scale_px_min1(ico_pt, q))
+            ui.draw_icon(env, &r, &st.pins[i].icon[0], st.pins[i].icon_len as u64, 0xFFFFFFFF)
 
-            // Multi-window running dots (1..3 crisp Aqua/white dots centered under icon!)
+            // Multi-window running dots (1..3 crisp Aqua/white dots centered under icon)
             local rs: u32 = st.pins[i].run_state
             if rs ~= 0 then
                 local dots: i32 = st.pins[i].window_count as i32
@@ -1516,28 +1074,23 @@ _gfx_vec_render:
                 local dot_c: u32 = dot_bg
                 if rs == 2 then dot_c = accent500 end
                 if dots == 1 and rs == 2 then
-                    // Focused single window: sleek 8x4 Aqua pill dot
-                    set_rect(&r, sc(ix_pt + 21, q), sc(cap_y + 51, q), sc1(8, q), sc1(4, q))
-                    fill_box(s, &r, sc1(2, q), dot_c)
+                    ui.set_rect(&r, ui.scale_px(ix_pt + 21, q), ui.scale_px(cap_y + 51, q), ui.scale_px_min1(8, q), ui.scale_px_min1(4, q))
+                    ui.fill_box(s, &r, ui.scale_px_min1(2, q), dot_c)
                 else
                     local total_dw: i32 = dots * 4 + (dots - 1) * 3
                     local dx0: i32 = ix_pt + ((ITEM_W_PT - total_dw) >> 1)
-                    local di: i32 = 0
-                    while di < dots do
-                        set_rect(&r, sc(dx0 + di * 7, q), sc(cap_y + 51, q), sc1(4, q), sc1(4, q))
-                        fill_box(s, &r, sc1(2, q), dot_c)
-                        di += 1
+                    for di in 0 ..< dots do
+                        ui.set_rect(&r, ui.scale_px(dx0 + di * 7, q), ui.scale_px(cap_y + 51, q), ui.scale_px_min1(4, q), ui.scale_px_min1(4, q))
+                        ui.fill_box(s, &r, ui.scale_px_min1(2, q), dot_c)
                     end
                 end
             end
-
-            i += 1
         end
 
         // 4. Vertical 1px translucent hairline divider
         local div_x_pt: i32 = PAD_X_PT + (st.pin_count as i32) * ITEM_PITCH_PT + 5
-        set_rect(&r, sc(div_x_pt, q), sc(cap_y + 11, q), sc1(1, q), sc1(36, q))
-        fill_box(s, &r, 0, div_c)
+        ui.set_rect(&r, ui.scale_px(div_x_pt, q), ui.scale_px(cap_y + 11, q), ui.scale_px_min1(1, q), ui.scale_px_min1(36, q))
+        ui.fill_box(s, &r, 0, div_c)
 
         // 5. Multitasking View / Workspace Switcher icon
         local mx_pt: i32 = PAD_X_PT + (st.pin_count as i32) * ITEM_PITCH_PT + DIVIDER_W_PT
@@ -1547,8 +1100,8 @@ _gfx_vec_render:
             if st.overview_active ~= 0 then
                 mbg = 0x36000000 | (accent500 & 0x00FFFFFF)
             end
-            set_rect(&r, sc(mx_pt, q), sc(cap_y + 4, q), sc1(ITEM_W_PT, q), sc1(46, q))
-            fill_box(s, &r, sc1(9, q), mbg)
+            ui.set_rect(&r, ui.scale_px(mx_pt, q), ui.scale_px(cap_y + 4, q), ui.scale_px_min1(ITEM_W_PT, q), ui.scale_px_min1(46, q))
+            ui.fill_box(s, &r, ui.scale_px_min1(9, q), mbg)
         end
         local m_sz: i32 = ICON_NOMINAL_PT
         local m_y: i32 = cap_y + 7
@@ -1557,12 +1110,12 @@ _gfx_vec_render:
             m_y = cap_y + 4
         end
         local m_ix: i32 = mx_pt + ((ITEM_W_PT - m_sz) >> 1)
-        set_rect(&r, sc(m_ix, q), sc(m_y, q), sc1(m_sz, q), sc1(m_sz, q))
-        draw_icon(env, &r, "multitasking-view", 17, 0xFFFFFFFF)
+        ui.set_rect(&r, ui.scale_px(m_ix, q), ui.scale_px(m_y, q), ui.scale_px_min1(m_sz, q), ui.scale_px_min1(m_sz, q))
+        ui.draw_icon(env, &r, "multitasking-view", 17, 0xFFFFFFFF)
 
         if st.overview_active ~= 0 then
-            set_rect(&r, sc(mx_pt + 21, q), sc(cap_y + 51, q), sc1(8, q), sc1(4, q))
-            fill_box(s, &r, sc1(2, q), accent500)
+            ui.set_rect(&r, ui.scale_px(mx_pt + 21, q), ui.scale_px(cap_y + 51, q), ui.scale_px_min1(8, q), ui.scale_px_min1(4, q))
+            ui.fill_box(s, &r, ui.scale_px_min1(2, q), accent500)
         end
 
         // 6. Render either Right-Click Context Menu OR Hover Tooltip Pill in reserved transparent top space

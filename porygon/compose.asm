@@ -13,12 +13,14 @@ import "std/mem.asm" as mem
 import "std/gfx/blit.asm" as blit
 import "std/gfx/png.asm" as png
 import "user/lib/system_calls.asm" as usys
+import "user/lib/grd1.asm" as grd1
 import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surface
 import "user/lib/gfx/blur_shadow.asm" as effects
 import "user/lib/gfx/vector.asm" as vector
 import "user/lib/rayquaza/protocol.asm" as proto
+import "user/lib/rayquaza/runtime.asm" as rt
 import "user/rayquaza/porygon/state.asm" as pstate
 
 // ============================================================================
@@ -38,7 +40,7 @@ contract grd1_find
     inputs    abi.arg0
     outputs   abi.ret0, abi.ret1
     clobbers  abi.volatile_gp, flags
-    stack_max 64
+    stack_max 224
     stack_net 0
 end
 
@@ -249,13 +251,17 @@ end
 
 region text, align=16
 
-    // grd1_find(name_cstr) -> (ret0=data_ptr, ret1=data_size) or (0, 0)
+    // grd1_find(name_cstr) -> (ret0=data_ptr, ret1=data_size) or (0, 0) via shared user/lib/grd1.asm
     align 4
     grd1_find:
         do
-            let in_nm @ abi.arg0, nm @ abi.arg5, ava @ abi.arg1, ecnt @ abi.arg2, idx @ abi.arg3, ent @ abi.arg4
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
-            nm := in_nm
+            if a0 == 0 then
+                r0 = 0
+                r1 = 0
+                ret
+            end
             addr @t0, pstate.comp
             t1:32 = mem32[t0 + pstate.CompositorState.has_assets]
             if t1:32 == 0 then
@@ -263,57 +269,36 @@ region text, align=16
                 r1 = 0
                 ret
             end
-            ava = mem64[t0 + pstate.CompositorState.assets_va]
-            if ava == 0 then
+            t1 = mem64[t0 + pstate.CompositorState.assets_va]
+            if t1 == 0 then
                 r0 = 0
                 r1 = 0
                 ret
             end
-            ecnt:32 = mem32[ava + st.Grd1Header.entry_count]
-            idx = 0
-            while idx <u ecnt do
-                ent := idx
-                movi @t0, st.Grd1Entry.SIZE
-                ent *= t0
-                ent += st.Grd1Header.SIZE
-                ent += ava
-                // Compare name up to 32 bytes
-                t0 = 0
-                while t0 <u 32 do
-                    t1 = mem8[ent + t0]
-                    r0 = mem8[nm + t0]
-                    if t1 ~= r0 then
-                        goto .next_e
+            frame save abi.lr, locals(out_p: u64, out_l: u64), align 16
+                a2 := a0
+                a3 = 0
+                while a3 <u 32 do
+                    t0 = mem8[a2 + a3]
+                    if t0 == 0 then
+                        break
                     end
-                    if t1 == 0 then
-                        t0 = mem64[ent + st.Grd1Entry.data_off]
-                        nm = mem64[ent + st.Grd1Entry.data_size]
-                        // Bounds check against assets_bytes
-                        addr @idx, pstate.comp
-                        t1 = mem64[idx + pstate.CompositorState.assets_bytes]
-                        if t0 >u t1 then
-                            r0 = 0
-                            r1 = 0
-                            ret
-                        end
-                        t1 -= t0
-                        if nm >u t1 then
-                            r0 = 0
-                            r1 = 0
-                            ret
-                        end
-                        t0 += ava
-                        r0 := t0
-                        r1 := nm
-                        ret
-                    end
-                    t0 += 1
+                    a3 += 1
                 end
-            .next_e:
-                idx += 1
+                addr @t0, pstate.comp
+                a0 = mem64[t0 + pstate.CompositorState.assets_va]
+                a1 = mem64[t0 + pstate.CompositorState.assets_bytes]
+                addr_stack @a4, frame.out_p
+                addr_stack @a5, frame.out_l
+                invoke grd1.find
+                if r0 ~= 0 then
+                    r0 = mem64[stack + frame.out_p]
+                    r1 = mem64[stack + frame.out_l]
+                else
+                    r0 = 0
+                    r1 = 0
+                end
             end
-            r0 = 0
-            r1 = 0
             ret
         end
 
@@ -426,54 +411,22 @@ region text, align=16
                 mem64[stack + frame.scr_sz] = a1
 
                 // Allocate temporary RGBA VmObj & map RW
-                a0 = sc.SYS_VMOBJ_CREATE
-                movi @a1, pstate.HANDLE_SELF_JOB
-                a2 = mem64[stack + frame.rgba_sz]
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    goto .cleanup
-                end
-                rgba_vmo := r0
-
-                movi @a0, pstate.HANDLE_SELF_SPACE
-                a1 = 0
-                a2 := rgba_vmo
-                a3 = 0
-                a4 = mem64[stack + frame.rgba_sz]
-                a5 = mm.VM_PROT_READ | mm.VM_PROT_WRITE
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
+                a0 = mem64[stack + frame.rgba_sz]
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
                     goto .cleanup
                 end
                 rgba_va := r0
+                rgba_vmo := r1
 
                 // Allocate temporary PNG scratch VmObj & map RW
-                a0 = sc.SYS_VMOBJ_CREATE
-                movi @a1, pstate.HANDLE_SELF_JOB
-                a2 = mem64[stack + frame.scr_sz]
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    goto .cleanup
-                end
-                scr_vmo := r0
-
-                movi @a0, pstate.HANDLE_SELF_SPACE
-                a1 = 0
-                a2 := scr_vmo
-                a3 = 0
-                a4 = mem64[stack + frame.scr_sz]
-                a5 = mm.VM_PROT_READ | mm.VM_PROT_WRITE
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
+                a0 = mem64[stack + frame.scr_sz]
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
                     goto .cleanup
                 end
                 scr_va := r0
+                scr_vmo := r1
 
                 // Populate PngScratch and decode PNG into rgba_va
                 addr_stack @t0, frame.pscr
@@ -1464,29 +1417,13 @@ region text, align=16
                 end
 
                 // Allocate temporary 512 KiB scratch VMO for GVEC rasterizer
-                a0 = sc.SYS_VMOBJ_CREATE
-                movi @a1, pstate.HANDLE_SELF_JOB
-                movi @a2, CURSOR_SCRATCH_BYTES
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    goto .fallback
-                end
-                scr_vmo := r0
-
-                movi @a0, pstate.HANDLE_SELF_SPACE
-                a1 = 0
-                a2 := scr_vmo
-                a3 = 0
-                movi @a4, CURSOR_SCRATCH_BYTES
-                a5 = mm.VM_PROT_READ | mm.VM_PROT_WRITE
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
+                movi @a0, CURSOR_SCRATCH_BYTES
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
                     goto .fallback
                 end
                 scr_va := r0
+                scr_vmo := r1
 
                 addr_stack @a0, frame.surf
                 a1 := slot_px
