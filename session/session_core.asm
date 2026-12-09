@@ -5397,14 +5397,14 @@ normalize_app_path:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l8: u64, l9: u64, l10: u64, l13: u64, l14: u64, l15: u64, e0: u64, e1: u64), align 16
-            r_s3 := a0
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l8: u64, l9: u64, l10: u64, l13: u64, l14: u64, l15: u64, l16: u64, l17: u64, e0: u64, e1: u64), align 16
+            r_s2 := a0
             mem64[stack + frame.l1] = a1
             mem64[stack + frame.l2] = a2
             mem64[stack + frame.l3] = a3
             mem64[stack + frame.l4] = a4
             mem64[stack + frame.l5] = a5
-            t0 := r_s3
+            t0 := r_s2
             t1 = 0
             if t0 == t1 then
                 t0 = 1
@@ -5450,9 +5450,9 @@ normalize_app_path:
             goto .ret
             end
             t0 = 0
-            r_s0 := t0
+            r_s1 := t0
             .L104:
-            t0 := r_s0
+            t0 := r_s1
             t1 = mem64[stack + frame.l1]
             if t0 <u t1 then
                 t0 = 1
@@ -5462,9 +5462,9 @@ normalize_app_path:
             if t0 == 0 then
                 goto .L106
             end
-            t0 := r_s3
+            t0 := r_s2
             mem64[stack + frame.e0] = t0
-            t0 := r_s0
+            t0 := r_s1
             t1 = mem64[stack + frame.e0]
             t0 += t1
             t0 = mem8[t0]
@@ -5478,16 +5478,16 @@ normalize_app_path:
             if t0 == 0 then
                 goto .L105
             end
-            t0 := r_s0
+            t0 := r_s1
             t0 += 1
-            r_s0 := t0
+            r_s1 := t0
             goto .L104
             .L105:
             t0 = mem64[stack + frame.l1]
-            r_s1 := t0
+            r_s0 := t0
             .L107:
-            t0 := r_s1
-            t1 := r_s0
+            t0 := r_s0
+            t1 := r_s1
             if t0 >u t1 then
                 t0 = 1
             else
@@ -5496,9 +5496,9 @@ normalize_app_path:
             if t0 == 0 then
                 goto .L109
             end
-            t0 := r_s3
+            t0 := r_s2
             mem64[stack + frame.e0] = t0
-            t0 := r_s1
+            t0 := r_s0
             t0 -= 1
             t1 = mem64[stack + frame.e0]
             t0 += t1
@@ -5509,50 +5509,60 @@ normalize_app_path:
             else
                 t0 = 0
             end
+            if t0 ~= 0 then
+                goto .L110
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 -= 1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = mem8[t0]
+            t1 = 47
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L110:
             .L109:
             if t0 == 0 then
                 goto .L108
             end
-            t0 := r_s1
+            t0 := r_s0
             t0 -= 1
-            r_s1 := t0
+            r_s0 := t0
             goto .L107
             .L108:
-            t0 := r_s1
-            t1 := r_s0
+            t0 := r_s0
+            t1 := r_s1
             if t0 <=u t1 then
             t0 = 0
             r0 := t0
             goto .ret
             end
-            t0 := r_s1
-            t1 := r_s0
+            t0 := r_s0
+            t1 := r_s1
             t0 -= t1
             mem64[stack + frame.l8] = t0
-            t0 = mem64[stack + frame.l8]
-            t1 = mem64[stack + frame.l3]
-            if t0 >=u t1 then
-            t0 = 0
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
+            t0 := r_s1
             mem64[stack + frame.l9] = t0
             t0 = 0
             mem64[stack + frame.l10] = t0
-            t0 := r_s0
-            r_s2 := t0
             t0 := r_s1
+            r_s3 := t0
+            t0 := r_s0
             mem64[stack + frame.e0] = t0
-            .L110:
-            t0 := r_s2
+            .L111:
+            t0 := r_s3
             t1 = mem64[stack + frame.e0]
             if t0 >=u t1 then
-                goto .L112
+                goto .L113
             end
-            t0 := r_s3
-            mem64[stack + frame.e1] = t0
             t0 := r_s2
+            mem64[stack + frame.e1] = t0
+            t0 := r_s3
             t1 = mem64[stack + frame.e1]
             t0 += t1
             t0 = mem8[t0]
@@ -5565,52 +5575,11 @@ normalize_app_path:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L113
+                goto .L114
             end
             t0 := r_s4
             t1 = 32
             if t0 <u t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            .L113:
-            if t0 ~= 0 then
-            t0 = 0
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s4
-            t1 = 46
-            if t0 == t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            if t0 == 0 then
-                goto .L115
-            end
-            t0 := r_s2
-            t0 += 1
-            t1 := r_s1
-            if t0 <u t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            .L115:
-            if t0 == 0 then
-                goto .L114
-            end
-            t0 := r_s3
-            mem64[stack + frame.e1] = t0
-            t0 := r_s2
-            t0 += 1
-            t1 = mem64[stack + frame.e1]
-            t0 += t1
-            t0 = mem8[t0]
-            t1 = 46
-            if t0 == t1 then
                 t0 = 1
             else
                 t0 = 0
@@ -5622,27 +5591,81 @@ normalize_app_path:
             goto .ret
             end
             t0 := r_s4
+            t1 = 46
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L116
+            end
+            t0 := r_s3
+            t0 += 1
+            t1 := r_s0
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L116:
+            if t0 == 0 then
+                goto .L115
+            end
+            t0 := r_s2
+            mem64[stack + frame.e1] = t0
+            t0 := r_s3
+            t0 += 1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = mem8[t0]
+            t1 = 46
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L115:
+            if t0 ~= 0 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s4
             t1 = 47
             if t0 == t1 then
-            t0 := r_s2
+            t0 := r_s3
             t0 += 1
             mem64[stack + frame.l9] = t0
             t0 = 1
             mem64[stack + frame.l10] = t0
             end
-            .L111:
-            t0 := r_s2
-            t0 += 1
-            r_s2 := t0
-            goto .L110
             .L112:
+            t0 := r_s3
+            t0 += 1
+            r_s3 := t0
+            goto .L111
+            .L113:
+            t0 = 0
+            mem64[stack + frame.l13] = t0
+            t0 := r_s1
+            mem64[stack + frame.l14] = t0
+            t0 = mem64[stack + frame.l10]
+            if t0 ~= 0 then
+            t0 = mem64[stack + frame.l8]
+            t1 = mem64[stack + frame.l3]
+            if t0 >=u t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
             t0 = mem64[stack + frame.l2]
             a0 := t0
             t0 = mem64[stack + frame.l3]
             a1 := t0
-            t0 := r_s3
+            t0 := r_s2
             mem64[stack + frame.e0] = t0
-            t0 := r_s0
+            t0 := r_s1
             t1 = mem64[stack + frame.e0]
             t0 += t1
             a2 := t0
@@ -5651,15 +5674,76 @@ normalize_app_path:
             invoke copy_str
             t0 := r0
             mem64[stack + frame.l13] = t0
-            t0 := r_s0
-            mem64[stack + frame.l14] = t0
-            t0 = mem64[stack + frame.l10]
-            if t0 ~= 0 then
             t0 = mem64[stack + frame.l9]
             mem64[stack + frame.l14] = t0
+            else
+            t0 = 13
+            t1 = mem64[stack + frame.l8]
+            t0 += t1
+            t1 = mem64[stack + frame.l3]
+            if t0 >=u t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l2]
+            a0 := t0
+            t0 = mem64[stack + frame.l3]
+            t0 -= 1
+            a1 := t0
+            t0 = 0
+            a2 := t0
+            addr.near @t0, _hstr_3882
+            a3 := t0
+            t0 = 13
+            a4 := t0
+            invoke append_str
+            t0 := r0
+            mem64[stack + frame.l15] = t0
+            t0 = mem64[stack + frame.l2]
+            a0 := t0
+            t0 = mem64[stack + frame.l3]
+            t0 -= 1
+            a1 := t0
+            t0 = mem64[stack + frame.l15]
+            a2 := t0
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 = mem64[stack + frame.l8]
+            a4 := t0
+            invoke append_str
+            t0 := r0
+            mem64[stack + frame.l15] = t0
+            t0 = mem64[stack + frame.l2]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l15]
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 = mem64[stack + frame.l15]
+            t0:32 := t0:32
+            mem64[stack + frame.l13] = t0
             end
             t0 = mem64[stack + frame.l14]
-            t1 := r_s1
+            t1 := r_s0
+            if t0 >=u t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = mem64[stack + frame.l14]
+            t0 -= t1
+            mem64[stack + frame.l16] = t0
+            t0 = mem64[stack + frame.l16]
+            t1 = mem64[stack + frame.l5]
             if t0 >=u t1 then
             t0 = 0
             r0 := t0
@@ -5669,19 +5753,17 @@ normalize_app_path:
             a0 := t0
             t0 = mem64[stack + frame.l5]
             a1 := t0
-            t0 := r_s3
+            t0 := r_s2
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l14]
             t1 = mem64[stack + frame.e0]
             t0 += t1
             a2 := t0
-            t0 := r_s1
-            t1 = mem64[stack + frame.l14]
-            t0 -= t1
+            t0 = mem64[stack + frame.l16]
             a3 := t0
             invoke copy_str
             t0 := r0
-            mem64[stack + frame.l15] = t0
+            mem64[stack + frame.l17] = t0
             t0 = mem64[stack + frame.l13]
             t1 = 0
             if t0 == t1 then
@@ -5690,22 +5772,22 @@ normalize_app_path:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L116
+                goto .L117
             end
-            t0 = mem64[stack + frame.l15]
+            t0 = mem64[stack + frame.l17]
             t1 = 0
             if t0 == t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L116:
+            .L117:
             if t0 ~= 0 then
             t0 = 0
             r0 := t0
             goto .ret
             end
-            t0 = mem64[stack + frame.l15]
+            t0 = mem64[stack + frame.l17]
             t0 <<= 32
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l13]
@@ -5790,7 +5872,7 @@ _hstr_1426:
 _hstr_1448:
     byte 100, 110, 100, 95, 101, 110, 97, 98, 108, 101, 100, 0
 _hstr_1857:
-    byte 35, 32, 47, 115, 101, 116, 116, 105, 110, 103, 115, 47, 100, 101, 115, 107, 116, 111, 112, 46, 116, 111, 109, 108, 10, 116, 104, 101, 109, 101, 32, 61, 32, 34, 0
+    byte 35, 32, 47, 83, 101, 116, 116, 105, 110, 103, 115, 47, 100, 101, 115, 107, 116, 111, 112, 46, 116, 111, 109, 108, 10, 116, 104, 101, 109, 101, 32, 61, 32, 34, 0
 _hstr_1874:
     byte 100, 97, 114, 107, 0
 _hstr_1884:
@@ -5966,7 +6048,7 @@ _hstr_3561:
 _hstr_3562:
     byte 83, 121, 115, 116, 101, 109, 0
 _hstr_3563:
-    byte 97, 112, 112, 115, 47, 84, 101, 114, 109, 105, 110, 97, 108, 46, 97, 112, 112, 0
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 47, 84, 101, 114, 109, 105, 110, 97, 108, 46, 97, 112, 112, 0
 _hstr_3564:
     byte 117, 116, 105, 108, 105, 116, 105, 101, 115, 45, 116, 101, 114, 109, 105, 110, 97, 108, 0
 _hstr_3575:
@@ -5974,7 +6056,7 @@ _hstr_3575:
 _hstr_3576:
     byte 83, 121, 115, 116, 101, 109, 0
 _hstr_3577:
-    byte 97, 112, 112, 115, 47, 70, 105, 108, 101, 115, 46, 97, 112, 112, 0
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 47, 70, 105, 108, 101, 115, 46, 97, 112, 112, 0
 _hstr_3578:
     byte 115, 121, 115, 116, 101, 109, 45, 102, 105, 108, 101, 45, 109, 97, 110, 97, 103, 101, 114, 0
 _hstr_3591:
@@ -5982,7 +6064,7 @@ _hstr_3591:
 _hstr_3592:
     byte 83, 121, 115, 116, 101, 109, 0
 _hstr_3593:
-    byte 97, 112, 112, 115, 47, 83, 101, 116, 116, 105, 110, 103, 115, 46, 97, 112, 112, 0
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 47, 83, 101, 116, 116, 105, 110, 103, 115, 46, 97, 112, 112, 0
 _hstr_3594:
     byte 112, 114, 101, 102, 101, 114, 101, 110, 99, 101, 115, 45, 115, 121, 115, 116, 101, 109, 0
 _hstr_3607:
@@ -5990,7 +6072,7 @@ _hstr_3607:
 _hstr_3608:
     byte 68, 101, 118, 101, 108, 111, 112, 109, 101, 110, 116, 0
 _hstr_3609:
-    byte 97, 112, 112, 115, 47, 67, 111, 100, 101, 46, 97, 112, 112, 0
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 47, 67, 111, 100, 101, 46, 97, 112, 112, 0
 _hstr_3610:
     byte 97, 99, 99, 101, 115, 115, 111, 114, 105, 101, 115, 45, 116, 101, 120, 116, 45, 101, 100, 105, 116, 111, 114, 0
 _hstr_3623:
@@ -5998,7 +6080,7 @@ _hstr_3623:
 _hstr_3624:
     byte 68, 101, 118, 101, 108, 111, 112, 109, 101, 110, 116, 0
 _hstr_3625:
-    byte 97, 112, 112, 115, 47, 83, 104, 111, 119, 99, 97, 115, 101, 46, 97, 112, 112, 0
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 47, 83, 104, 111, 119, 99, 97, 115, 101, 46, 97, 112, 112, 0
 _hstr_3626:
     byte 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 45, 100, 101, 118, 101, 108, 111, 112, 109, 101, 110, 116, 0
 _hstr_3639:
@@ -6006,7 +6088,7 @@ _hstr_3639:
 _hstr_3640:
     byte 65, 99, 99, 101, 115, 115, 111, 114, 105, 101, 115, 0
 _hstr_3641:
-    byte 97, 112, 112, 115, 47, 67, 97, 108, 99, 117, 108, 97, 116, 111, 114, 46, 97, 112, 112, 0
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 47, 67, 97, 108, 99, 117, 108, 97, 116, 111, 114, 46, 97, 112, 112, 0
 _hstr_3642:
     byte 97, 99, 99, 101, 115, 115, 111, 114, 105, 101, 115, 45, 99, 97, 108, 99, 117, 108, 97, 116, 111, 114, 0
 _hstr_3655:
@@ -6014,7 +6096,7 @@ _hstr_3655:
 _hstr_3656:
     byte 83, 121, 115, 116, 101, 109, 0
 _hstr_3657:
-    byte 97, 112, 112, 115, 47, 77, 111, 110, 105, 116, 111, 114, 46, 97, 112, 112, 0
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 47, 77, 111, 110, 105, 116, 111, 114, 46, 97, 112, 112, 0
 _hstr_3658:
     byte 117, 116, 105, 108, 105, 116, 105, 101, 115, 45, 115, 121, 115, 116, 101, 109, 45, 109, 111, 110, 105, 116, 111, 114, 0
 _hstr_3671:
@@ -6022,7 +6104,9 @@ _hstr_3671:
 _hstr_3672:
     byte 71, 114, 97, 112, 104, 105, 99, 115, 0
 _hstr_3673:
-    byte 97, 112, 112, 115, 47, 73, 109, 97, 103, 101, 86, 105, 101, 119, 101, 114, 46, 97, 112, 112, 0
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 47, 73, 109, 97, 103, 101, 86, 105, 101, 119, 101, 114, 46, 97, 112, 112, 0
 _hstr_3674:
     byte 109, 117, 108, 116, 105, 109, 101, 100, 105, 97, 45, 112, 104, 111, 116, 111, 45, 118, 105, 101, 119, 101, 114, 0
+_hstr_3882:
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 47, 0
 end

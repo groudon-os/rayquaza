@@ -253,11 +253,11 @@ region text
 
     function init_default_catalog(st: *PanelState)
         st.catalog_count = 6
-        set_catalog_entry(&st.catalog[0], "Terminal", "System", "/apps/Terminal.app", "utilities-terminal", 0)
-        set_catalog_entry(&st.catalog[1], "Files", "System", "/apps/Files.app", "system-file-manager", 0)
-        set_catalog_entry(&st.catalog[2], "Settings", "System", "/apps/Settings.app", "preferences-system", 0)
-        set_catalog_entry(&st.catalog[3], "Code", "Development", "/apps/Code.app", "accessories-text-editor", 0)
-        set_catalog_entry(&st.catalog[4], "Showcase", "Development", "/apps/Showcase.app", "applications-development", 0)
+        set_catalog_entry(&st.catalog[0], "Terminal", "System", "/Applications/Terminal.app", "utilities-terminal", 0)
+        set_catalog_entry(&st.catalog[1], "Files", "System", "/Applications/Files.app", "system-file-manager", 0)
+        set_catalog_entry(&st.catalog[2], "Settings", "System", "/Applications/Settings.app", "preferences-system", 0)
+        set_catalog_entry(&st.catalog[3], "Code", "Development", "/Applications/Code.app", "accessories-text-editor", 0)
+        set_catalog_entry(&st.catalog[4], "Showcase", "Development", "/Applications/Showcase.app", "applications-development", 0)
         set_catalog_entry(&st.catalog[5], "Multitasking", "System", "", "multitasking-view", 1)
     end
 
@@ -1172,7 +1172,7 @@ region text
                 st.dirty = 1
                 return ACTION_NONE
             when ZONE_CAL_SETTINGS, ZONE_NET_SETTINGS, ZONE_DMENU_BASE + 0, ZONE_DMENU_BASE + 1 then
-                return trigger_path_launch(st, "/apps/Settings.app", 18, out_act)
+                return trigger_path_launch(st, "/Applications/Settings.app", 26, out_act)
             when ZONE_NET_TOGGLE then
                 if st.net_offline ~= 0 then st.net_offline = 0 else st.net_offline = 1 end
                 st.dirty = 1
@@ -1213,9 +1213,9 @@ region text
                 out_act.key_grab = 0
                 return out_act.kind
             when ZONE_DMENU_BASE + 2 then
-                return trigger_path_launch(st, "/apps/Terminal.app", 18, out_act)
+                return trigger_path_launch(st, "/Applications/Terminal.app", 26, out_act)
             when ZONE_DMENU_BASE + 3 then
-                return trigger_path_launch(st, "/apps/Files.app", 15, out_act)
+                return trigger_path_launch(st, "/Applications/Files.app", 23, out_act)
             end
 
             // Range-based zone handlers

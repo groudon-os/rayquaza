@@ -2,7 +2,7 @@
 // Normative Spec: docs/spec/14-rayquaza-architecture.md §2, §5, §6
 // Freestanding, zero syscalls, zero heap, pure integer, dual-arch portable (`sysv_x64` + `aapcs64`).
 //
-// Reuses `std/toml.asm` exclusively for all TOML parsing (`app.toml` and `/settings/desktop.toml`).
+// Reuses `std/toml.asm` exclusively for all TOML parsing (`app.toml` and `/Settings/desktop.toml`).
 
 import "std/toml.asm" as toml
 import "user/lib/gfx/color.asm" as color
@@ -212,7 +212,7 @@ region text
     end
 
     // ========================================================================
-    // 1. Desktop Appearance & Preferences Config (`/settings/desktop.toml`) via std/toml.asm
+    // 1. Desktop Appearance & Preferences Config (`/Settings/desktop.toml`) via std/toml.asm
     // ========================================================================
 
     export function init_desktop_config(cfg: *DesktopConfig)
@@ -427,7 +427,7 @@ region text
 
     export function format_desktop_toml(cfg: *const DesktopConfig, dst: *u8, cap: u64): u64
         local pos: u64 = 0
-        pos = append_str(dst, cap, pos, "# /settings/desktop.toml\ntheme = \"", 34)
+        pos = append_str(dst, cap, pos, "# /Settings/desktop.toml\ntheme = \"", 34)
         if cfg.theme == (color.THEME_DARK as u32) then
             pos = append_str(dst, cap, pos, "dark", 4)
         else
@@ -675,14 +675,14 @@ region text
         hdr._pad = 0
 
         local base: u64 = (dst as u64) + hdr_sz
-        write_static_entry(base as *proto.AppCatalogEntry, "Terminal", "System", "apps/Terminal.app", "utilities-terminal")
-        write_static_entry((base + ent_sz) as *proto.AppCatalogEntry, "Files", "System", "apps/Files.app", "system-file-manager")
-        write_static_entry((base + ent_sz * 2) as *proto.AppCatalogEntry, "Settings", "System", "apps/Settings.app", "preferences-system")
-        write_static_entry((base + ent_sz * 3) as *proto.AppCatalogEntry, "Code", "Development", "apps/Code.app", "accessories-text-editor")
-        write_static_entry((base + ent_sz * 4) as *proto.AppCatalogEntry, "Showcase", "Development", "apps/Showcase.app", "applications-development")
-        write_static_entry((base + ent_sz * 5) as *proto.AppCatalogEntry, "Calculator", "Accessories", "apps/Calculator.app", "accessories-calculator")
-        write_static_entry((base + ent_sz * 6) as *proto.AppCatalogEntry, "System Monitor", "System", "apps/Monitor.app", "utilities-system-monitor")
-        write_static_entry((base + ent_sz * 7) as *proto.AppCatalogEntry, "Image Viewer", "Graphics", "apps/ImageViewer.app", "multimedia-photo-viewer")
+        write_static_entry(base as *proto.AppCatalogEntry, "Terminal", "System", "Applications/Terminal.app", "utilities-terminal")
+        write_static_entry((base + ent_sz) as *proto.AppCatalogEntry, "Files", "System", "Applications/Files.app", "system-file-manager")
+        write_static_entry((base + ent_sz * 2) as *proto.AppCatalogEntry, "Settings", "System", "Applications/Settings.app", "preferences-system")
+        write_static_entry((base + ent_sz * 3) as *proto.AppCatalogEntry, "Code", "Development", "Applications/Code.app", "accessories-text-editor")
+        write_static_entry((base + ent_sz * 4) as *proto.AppCatalogEntry, "Showcase", "Development", "Applications/Showcase.app", "applications-development")
+        write_static_entry((base + ent_sz * 5) as *proto.AppCatalogEntry, "Calculator", "Accessories", "Applications/Calculator.app", "accessories-calculator")
+        write_static_entry((base + ent_sz * 6) as *proto.AppCatalogEntry, "System Monitor", "System", "Applications/Monitor.app", "utilities-system-monitor")
+        write_static_entry((base + ent_sz * 7) as *proto.AppCatalogEntry, "Image Viewer", "Graphics", "Applications/ImageViewer.app", "multimedia-photo-viewer")
         return total as u32
     end
 
@@ -690,7 +690,9 @@ region text
     // 3. Safe Path Normalization
     // ========================================================================
 
-    // Normalizes requested app path (e.g. "/apps/Showcase.app" -> rel="apps/Showcase.app", base="Showcase.app").
+    // Normalizes requested app path:
+    //   "/Applications/Foo.app", "Applications/Foo.app", or "Foo.app"
+    //   -> rel="Applications/Foo.app", base="Foo.app".
     // Rejects empty paths, backslashes, and ".." traversal. Returns (base_len << 32) | rel_len, or 0 on error.
     export function normalize_app_path(in_ptr: *const u8, in_len: u64, out_rel: *u8, rel_cap: u64, out_base: *u8, base_cap: u64): u64
         if (in_ptr as u64) == 0 or in_len == 0 or rel_cap < 2 or base_cap < 2 then
@@ -701,16 +703,13 @@ region text
             start += 1
         end
         local end_p: u64 = in_len
-        while end_p > start and in_ptr[end_p - 1] == 0 do
+        while end_p > start and (in_ptr[end_p - 1] == 0 or in_ptr[end_p - 1] == 47) do  // strip trailing NUL & '/'
             end_p -= 1
         end
         if end_p <= start then
             return 0
         end
         local rlen: u64 = end_p - start
-        if rlen >= rel_cap then
-            return 0
-        end
 
         // Validate characters & reject ".." path traversal
         local last_slash: u64 = start
@@ -729,13 +728,32 @@ region text
             end
         end
 
-        local rel_n: u32 = copy_str(out_rel, rel_cap, &in_ptr[start], rlen)
+        local rel_n: u32 = 0
         local bstart: u64 = start
-        if has_slash then bstart = last_slash end
+        if has_slash then
+            if rlen >= rel_cap then
+                return 0
+            end
+            rel_n = copy_str(out_rel, rel_cap, &in_ptr[start], rlen)
+            bstart = last_slash
+        else
+            if (13 + rlen) >= rel_cap then
+                return 0
+            end
+            local p: u64 = append_str(out_rel, rel_cap - 1, 0, "Applications/", 13)
+            p = append_str(out_rel, rel_cap - 1, p, &in_ptr[start], rlen)
+            out_rel[p] = 0
+            rel_n = p as u32
+        end
+
         if bstart >= end_p then
             return 0
         end
-        local base_n: u32 = copy_str(out_base, base_cap, &in_ptr[bstart], end_p - bstart)
+        local blen: u64 = end_p - bstart
+        if blen >= base_cap then
+            return 0
+        end
+        local base_n: u32 = copy_str(out_base, base_cap, &in_ptr[bstart], blen)
         if rel_n == 0 or base_n == 0 then
             return 0
         end

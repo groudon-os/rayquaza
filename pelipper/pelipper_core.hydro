@@ -253,31 +253,31 @@ region text
         set_pin_app_id(&st.pins[0], "groudon.terminal", 16)
         set_pin_title(&st.pins[0], "Terminal", 8)
         set_pin_icon(&st.pins[0], "utilities-terminal", 18)
-        set_pin_path(&st.pins[0], "/apps/Terminal.app", 18)
+        set_pin_path(&st.pins[0], "/Applications/Terminal.app", 26)
 
         // 1: Files
         set_pin_app_id(&st.pins[1], "groudon.files", 13)
         set_pin_title(&st.pins[1], "Files", 5)
         set_pin_icon(&st.pins[1], "system-file-manager", 19)
-        set_pin_path(&st.pins[1], "/apps/Files.app", 15)
+        set_pin_path(&st.pins[1], "/Applications/Files.app", 23)
 
         // 2: Settings (Klink)
         set_pin_app_id(&st.pins[2], "groudon.settings", 16)
         set_pin_title(&st.pins[2], "Settings", 8)
         set_pin_icon(&st.pins[2], "preferences-system", 18)
-        set_pin_path(&st.pins[2], "/apps/Settings.app", 18)
+        set_pin_path(&st.pins[2], "/Applications/Settings.app", 26)
 
         // 3: Code
         set_pin_app_id(&st.pins[3], "groudon.code", 12)
         set_pin_title(&st.pins[3], "Code", 4)
         set_pin_icon(&st.pins[3], "accessories-text-editor", 23)
-        set_pin_path(&st.pins[3], "/apps/Code.app", 14)
+        set_pin_path(&st.pins[3], "/Applications/Code.app", 22)
 
         // 4: Showcase
         set_pin_app_id(&st.pins[4], "groudon.showcase", 16)
         set_pin_title(&st.pins[4], "Showcase", 8)
         set_pin_icon(&st.pins[4], "applications-development", 24)
-        set_pin_path(&st.pins[4], "/apps/Showcase.app", 18)
+        set_pin_path(&st.pins[4], "/Applications/Showcase.app", 26)
 
         st.width_pt = desired_width_pt(st) as i32
     end
@@ -336,16 +336,16 @@ region text
         // Built-in icon fallbacks for common unpinned system apps if catalog hasn't arrived yet
         if ui.contains_ci(&ws.app_id[0], ws.app_id_len as u32, "calculator", 10) or ui.starts_with_ci(&ws.title[0], ws.title_len as u32, "Calculator", 10) then
             set_pin_icon(dst, "accessories-calculator", 22)
-            set_pin_path(dst, "/apps/Calculator.app", 20)
+            set_pin_path(dst, "/Applications/Calculator.app", 28)
         elseif ui.contains_ci(&ws.app_id[0], ws.app_id_len as u32, "monitor", 7) or ui.starts_with_ci(&ws.title[0], ws.title_len as u32, "System Monitor", 14) then
             set_pin_icon(dst, "utilities-system-monitor", 24)
-            set_pin_path(dst, "/apps/Monitor.app", 17)
+            set_pin_path(dst, "/Applications/Monitor.app", 25)
         elseif ui.contains_ci(&ws.app_id[0], ws.app_id_len as u32, "viewer", 6) or ui.starts_with_ci(&ws.title[0], ws.title_len as u32, "Image", 5) then
             set_pin_icon(dst, "image-viewer", 12)
-            set_pin_path(dst, "/apps/Viewer.app", 16)
+            set_pin_path(dst, "/Applications/ImageViewer.app", 29)
         elseif ui.contains_ci(&ws.app_id[0], ws.app_id_len as u32, "onboarding", 10) or ui.starts_with_ci(&ws.title[0], ws.title_len as u32, "Welcome", 7) then
             set_pin_icon(dst, "preferences-desktop-wallpaper", 29)
-            set_pin_path(dst, "/apps/Onboarding.app", 20)
+            set_pin_path(dst, "/Applications/Onboarding.app", 28)
         end
     end
 

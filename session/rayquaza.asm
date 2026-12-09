@@ -7,8 +7,8 @@
 //   Coordinates ONLY the graphical session:
 //     - Carves/shares immutable RO VmObjs for fonts.gfnt, icons.gvp, rayquaza.grd, and sealed exec milotic.gex
 //     - Spawns porygon.gex, wingull.gex, pelipper.gex, and optional Terminal.app in isolated child Jobs
-//     - Loads & persists /settings/desktop.toml via std/toml.asm (zero custom config parsers!)
-//     - Launches /apps/*.app GRD1 bundles (both runtime="gex" and isolated runtime="kahlua" on shared milotic.gex)
+//     - Loads & persists /Settings/desktop.toml via std/toml.asm (zero custom config parsers!)
+//     - Launches /Applications/*.app directory bundles & legacy GRD1 bundles (both runtime="gex" and isolated runtime="kahlua" on shared milotic.gex)
 //       with strict least-privilege capability slots (Slots 3..6 + explicit app.toml Slot 7 & Slot 8 grants only)
 //     - Handles SHELL_POWER_OFF by killing session child Jobs cleanly and sending "power off" to overseer.gex
 //
@@ -122,11 +122,27 @@ contract load_vmo_from_grd
     stack_net 0
 end
 
+contract load_gfs_child_vmo
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 6656
+    stack_net 0
+end
+
 contract load_gfs_file_vmo
     inputs    abi.arg0, abi.arg1
     outputs   abi.ret0, abi.ret1
     clobbers  abi.volatile_gp, flags
     stack_max 6656
+    stack_net 0
+end
+
+contract load_manifest_from_dir
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 6912
     stack_net 0
 end
 
@@ -150,7 +166,7 @@ contract discover_and_push_app_catalog
     inputs    none
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
-    stack_max 7168
+    stack_max 7680
     stack_net 0
 end
 
@@ -222,7 +238,7 @@ contract launch_app_bundle
     inputs    abi.arg0, abi.arg1
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
-    stack_max 7168
+    stack_max 7680
     stack_net 0
 end
 
@@ -342,16 +358,17 @@ region rodata, alloc, align=8
     str_pelipper_gex:   byte "pelipper.gex", 0
     str_milotic_gex:    byte "milotic.gex", 0
     str_terminal_gex:   byte "terminal.gex", 0
-    str_terminal_app:   byte "/apps/Terminal.app", 0
+    str_terminal_app:   byte "/Applications/Terminal.app", 0
     str_rayquaza_grd:   byte "rayquaza.grd", 0
     str_fonts_gfnt:     byte "fonts.gfnt", 0
     str_icons_gvp:      byte "icons.gvp", 0
     str_core_icons:     byte "core_icons.gvp", 0
     str_app_toml:       byte "app.toml", 0
-    str_settings_dir:   byte "settings", 0
-    str_desktop_path:   byte "settings/desktop.toml", 0
-    str_apps_dir:       byte "apps", 0
-    str_onboarding_app: byte "/apps/Onboarding.app", 0
+    str_settings_dir:   byte "Settings", 0
+    str_desktop_path:   byte "Settings/desktop.toml", 0
+    str_apps_dir:       byte "Applications", 0
+    str_apps_pfx:       byte "Applications/", 0
+    str_onboarding_app: byte "/Applications/Onboarding.app", 0
 
     emit math.rodata
     emit color.rodata
@@ -384,8 +401,8 @@ region bss, write, nobits, align=16
     catalog_buf:    reserve u8[ipc.CHAN_MAX_MSG_BYTES]
     app_scan_path:  reserve u8[256]
 
-    rel_path_buf:   reserve u8[64]
-    base_name_buf:  reserve u8[48]
+    rel_path_buf:   reserve u8[128]
+    base_name_buf:  reserve u8[128]
     port_evs:       reserve u8[16 * ipc.PortEvent.SIZE]
     rx_msg_buf:     reserve u8[ipc.CHAN_MAX_MSG_BYTES]
     rx_handle_buf:  reserve u64
@@ -736,9 +753,9 @@ region text, exec, align=16
             ret
         end
 
-    // load_gfs_file_vmo(rel_ptr, rel_len) -> (ret0 = ro_vmo_h, ret1 = size_bytes)
+    // load_gfs_child_vmo(parent_oid, rel_ptr, rel_len) -> (ret0 = ro_vmo_h, ret1 = size_bytes)
     align 4
-    load_gfs_file_vmo:
+    load_gfs_child_vmo:
         do
             let fsz @ abi.s0
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
@@ -755,12 +772,12 @@ region text, exec, align=16
                 t0 = 0
                 mem64[stack + frame.vmo_h] = t0
 
-                a3 := a0
-                a4 := a1
+                a4 := a2
+                a3 := a1
+                a2 := a0
                 movi @a0, HANDLE_GFS_ROOT
                 addr @a1, sst
                 a1 += SessionState.fs_port_h
-                a2 = 0
                 addr_stack @a5, frame.info
                 invoke storage.open_path
                 if r0 ~= err.OK then
@@ -797,6 +814,69 @@ region text, exec, align=16
                 r0 = 0
                 r1 = 0
             .done:
+            end
+            ret
+        end
+
+    // load_gfs_file_vmo(rel_ptr, rel_len) -> (ret0 = ro_vmo_h, ret1 = size_bytes)
+    align 4
+    load_gfs_file_vmo:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+            a2 := a1
+            a1 := a0
+            a0 = 0
+            tail_invoke load_gfs_child_vmo
+        end
+
+    // load_manifest_from_dir(dir_oid) -> ret0 = 1 ok, 0 fail (populates manifest_buf from <dir>/app.toml)
+    align 4
+    load_manifest_from_dir:
+        do
+            let vh @ abi.s0, fsz @ abi.s1, va @ abi.s2, mlen @ abi.s3, ok @ abi.s4
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+                vh = 0
+                va = 0
+                mlen = 0
+                ok = 0
+
+                addr @a1, str_app_toml
+                a2 = 8
+                invoke load_gfs_child_vmo
+                if r0 == 0 then
+                    goto .done
+                end
+                vh := r0
+                fsz := r1
+                mlen := fsz
+                mlen += 4095
+                movi @t0, typ.PAGE_MASK
+                mlen &= t0
+
+                movi @a0, HANDLE_SELF_SPACE
+                a1 = 0
+                a2 := vh
+                a3 = 0
+                a4 := mlen
+                a5 = mm.VM_PROT_READ
+                invoke usys.u_sys_vm_map
+                if r1 == err.OK then
+                    va := r0
+                    a0 := va
+                    a1 := fsz
+                    addr @a2, manifest_buf
+                    invoke core.parse_app_manifest
+                    ok := r0
+                end
+
+                a0 := vh
+                a1 := va
+                a2 := mlen
+                invoke rt.free_vmo
+            .done:
+                r0 := ok
             end
             ret
         end
@@ -875,9 +955,10 @@ region text, exec, align=16
         end
 
     // discover_and_push_app_catalog() -> ret0 = has_onboarding_app (0 or 1)
-    // Scans GFS /apps/*.app via Storage Protocol v1 (arbitrary-length names & unlimited pages),
-    // parses app.toml via std/toml.asm, builds SHELL_APP_CATALOG (up to 24 entries),
-    // falls back to built-in core entries if diskless, and pushes to both Wingull and Pelipper.
+    // Scans GFS /Applications/*.app (both native macOS-style .app/ directory bundles and legacy GRD1 files)
+    // via Storage Protocol v1 (arbitrary-length names & unlimited pages), parses app.toml via std/toml.asm,
+    // builds SHELL_APP_CATALOG (up to 24 entries), falls back to built-in core entries if diskless,
+    // and pushes to both Wingull and Pelipper.
     align 4
     discover_and_push_app_catalog:
         do
@@ -885,7 +966,7 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bva: u64, btot: u64, bmlen: u64, plen: u64, nlen: u64, nptr: u64, next_off: u64, cursor: u8[sproto.DirectoryCursor.SIZE], dir_info: u8[sproto.ObjectInfo.SIZE]), align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bva: u64, btot: u64, bmlen: u64, plen: u64, nlen: u64, nptr: u64, next_off: u64, ekind: u64, eoid: u64, cursor: u8[sproto.DirectoryCursor.SIZE], dir_info: u8[sproto.ObjectInfo.SIZE]), align 16
                 apps_id = 0
                 dcnt = 0
                 ecnt = 0
@@ -897,13 +978,13 @@ region text, exec, align=16
                     goto .finish_catalog
                 end
 
-                // Open /apps directory on storage.gex
+                // Open /Applications directory on storage.gex
                 movi @a0, HANDLE_GFS_ROOT
                 addr @a1, sst
                 a1 += SessionState.fs_port_h
                 a2 = 0
                 addr @a3, str_apps_dir
-                a4 = 4
+                a4 = 12
                 addr_stack @a5, frame.dir_info
                 invoke storage.open_path
                 if r0 ~= err.OK then
@@ -967,9 +1048,14 @@ region text, exec, align=16
                     mem64[stack + frame.next_off] = a2
 
                     t0 = mem16[t1 + sproto.DirectoryListEntry.kind]
-                    if t0 ~= sproto.OBJECT_KIND_FILE then
-                        goto .next_ent
+                    mem64[stack + frame.ekind] = t0
+                    if t0 ~= sproto.OBJECT_KIND_DIRECTORY then
+                        if t0 ~= sproto.OBJECT_KIND_FILE then
+                            goto .next_ent
+                        end
                     end
+                    a0 = mem64[t1 + sproto.DirectoryListEntry.object_id]
+                    mem64[stack + frame.eoid] = a0
                     t0 = mem16[t1 + sproto.DirectoryListEntry.flags]
                     t0 &= sproto.LIST_ENTRY_FLAG_NAME_TRUNCATED
                     if t0 ~= 0 then
@@ -996,26 +1082,21 @@ region text, exec, align=16
                         has_onb = 1
                     end
 
-                    // Build relative path "apps/<name>" into app_scan_path (256 B cap)
+                    // Build relative path "Applications/<name>" into app_scan_path (256 B cap)
                     a2 = mem64[stack + frame.nlen]
-                    if a2 >u 250 then
+                    if a2 >u 242 then
                         goto .next_ent
                     end
-                    addr @t0, app_scan_path
-                    t1 = 97                     // 'a'
-                    mem8[t0 + 0] = t1
-                    t1 = 112                    // 'p'
-                    mem8[t0 + 1] = t1
-                    mem8[t0 + 2] = t1
-                    t1 = 115                    // 's'
-                    mem8[t0 + 3] = t1
-                    t1 = 47                     // '/'
-                    mem8[t0 + 4] = t1
-                    a0 := t0
-                    a0 += 5
+                    addr @a0, app_scan_path
+                    addr @a1, str_apps_pfx
+                    a2 = 13
+                    invoke mem.copy
+                    addr @a0, app_scan_path
+                    a0 += 13
                     a1 = mem64[stack + frame.nptr]
+                    a2 = mem64[stack + frame.nlen]
                     t1 := a2
-                    t1 += 5
+                    t1 += 13
                     mem64[stack + frame.plen] = t1
                     invoke mem.copy
                     addr @t0, app_scan_path
@@ -1023,7 +1104,28 @@ region text, exec, align=16
                     t1 = 0
                     mem8[t0 + a1] = t1
 
-                    // Open bundle VMO, map GRD1, find & parse app.toml
+                    // Case 1: Native macOS-style .app/ directory bundle
+                    t0 = mem64[stack + frame.ekind]
+                    if t0 == sproto.OBJECT_KIND_DIRECTORY then
+                        a0 = mem64[stack + frame.eoid]
+                        invoke load_manifest_from_dir
+                        if r0 ~= 0 then
+                            a0 := ecnt
+                            movi @t0, proto.AppCatalogEntry.SIZE
+                            a0 *= t0
+                            addr @t0, catalog_buf
+                            a0 += t0
+                            a0 += proto.AppCatalogHeader.SIZE
+                            addr @a1, manifest_buf
+                            addr @a2, app_scan_path
+                            a3 = mem64[stack + frame.plen]
+                            invoke core.fill_catalog_entry
+                            ecnt += 1
+                        end
+                        goto .next_ent
+                    end
+
+                    // Case 2: Legacy GRD1 .app file fallback
                     addr @a0, app_scan_path
                     a1 = mem64[stack + frame.plen]
                     invoke load_gfs_file_vmo
@@ -1149,7 +1251,7 @@ region text, exec, align=16
             ret
         end
 
-    // load_desktop_toml() — reads /settings/desktop.toml from GFS via std/toml.asm (no-op if absent)
+    // load_desktop_toml() — reads /Settings/desktop.toml from GFS via std/toml.asm (no-op if absent)
     align 4
     load_desktop_toml:
         do
@@ -1196,7 +1298,7 @@ region text, exec, align=16
             ret
         end
 
-    // persist_desktop_toml() — atomically writes /settings/desktop.toml via Storage Protocol v1 when mounted
+    // persist_desktop_toml() — atomically writes /Settings/desktop.toml via Storage Protocol v1 when mounted
     align 4
     persist_desktop_toml:
         do
@@ -1221,7 +1323,7 @@ region text, exec, align=16
                 end
                 tlen := r0
 
-                // 1. Ensure /settings directory exists
+                // 1. Ensure /Settings directory exists
                 movi @a0, HANDLE_GFS_ROOT
                 addr @a1, sst
                 a1 += SessionState.fs_port_h
@@ -1253,7 +1355,7 @@ region text, exec, align=16
                     end
                 end
 
-                // 2. Atomically create/overwrite settings/desktop.toml via MVCC transaction
+                // 2. Atomically create/overwrite Settings/desktop.toml via MVCC transaction
                 movi @a0, HANDLE_GFS_ROOT
                 addr @a1, sst
                 a1 += SessionState.fs_port_h
@@ -1801,9 +1903,10 @@ region text, exec, align=16
         end
 
     // launch_app_bundle(path_ptr, path_len) -> ret0 = 1 ok, 0 fail
-    // Loads .app GRD1 bundle (GFS /apps/<Name>.app or initrd fallback), parses app.toml via std/toml.asm,
-    // spawns either main.gex (runtime="gex") OR a fresh independent Proc+Job from shared RO milotic.gex
-    // (runtime="kahlua"), granting ONLY Slots 3..6 + explicit app.toml Slot 7 & canonical Slot 8 capabilities!
+    // Loads .app bundle (GFS /Applications/<Name>.app directory bundle, legacy GRD1 file, or initrd fallback),
+    // parses app.toml via std/toml.asm, spawns either main.gex (runtime="gex") OR a fresh independent Proc+Job
+    // from shared RO milotic.gex (runtime="kahlua"), granting ONLY Slots 3..6 + explicit app.toml Slot 7 &
+    // canonical Slot 8 capabilities!
     align 4
     launch_app_bundle:
         do
@@ -1811,7 +1914,7 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rel_len: u64, base_len: u64, b_total: u64, own_exec: u64, gcnt: u64, opt_ch: u64, opt_slot: u64, storage_ch: u64), align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rel_len: u64, base_len: u64, b_total: u64, own_exec: u64, gcnt: u64, opt_ch: u64, opt_slot: u64, storage_ch: u64, bundle_ch: u64, bundle_dir_id: u64, bundle_dir_flags: u64, tmp_vmo: u64, binfo: u8[sproto.ObjectInfo.SIZE]), align 16
                 bundle_vmo = 0
                 bundle_va = 0
                 bundle_mlen = 0
@@ -1822,12 +1925,16 @@ region text, exec, align=16
                 mem64[stack + frame.own_exec] = t0
                 mem64[stack + frame.opt_ch] = t0
                 mem64[stack + frame.storage_ch] = t0
+                mem64[stack + frame.bundle_ch] = t0
+                mem64[stack + frame.bundle_dir_id] = t0
+                mem64[stack + frame.bundle_dir_flags] = t0
+                mem64[stack + frame.tmp_vmo] = t0
 
-                // 1. Validate & normalize path -> rel_path_buf ("apps/Showcase.app") + base_name_buf ("Showcase.app")
+                // 1. Validate & normalize path -> rel_path_buf ("Applications/Showcase.app") + base_name_buf ("Showcase.app")
                 addr @a2, rel_path_buf
-                a3 = 64
+                a3 = 128
                 addr @a4, base_name_buf
-                a5 = 48
+                a5 = 128
                 invoke core.normalize_app_path
                 if r0 == 0 then
                     goto .fail
@@ -1848,26 +1955,63 @@ region text, exec, align=16
                 addr @a0, str_nl
                 invoke log_cstr
 
-                // 2. Load .app GRD1 bundle VmObj: GFS first, then initrd fallback by basename
-                addr @a0, rel_path_buf
-                a1 = mem64[stack + frame.rel_len]
-                invoke load_gfs_file_vmo
-                if r0 ~= 0 then
-                    bundle_vmo := r0
-                else
-                    addr @t0, sst
-                    a0 = mem64[t0 + SessionState.initrd_va]
-                    a1 = mem64[t0 + SessionState.initrd_bytes]
-                    addr @a2, base_name_buf
-                    a3 = 0                  // data VMO, not exec!
-                    invoke load_vmo_from_grd
-                    if r0 == 0 then
-                        goto .fail
+                // 2. Open normalized path on GFS first (supports both macOS-style .app/ directories and legacy GRD1 files)
+                addr @t0, sst
+                t0:32 = mem32[t0 + SessionState.has_gfs]
+                if t0:32 ~= 0 then
+                    movi @a0, HANDLE_GFS_ROOT
+                    addr @a1, sst
+                    a1 += SessionState.fs_port_h
+                    a2 = 0
+                    addr @a3, rel_path_buf
+                    a4 = mem64[stack + frame.rel_len]
+                    addr_stack @a5, frame.binfo
+                    invoke storage.open_path
+                    if r0 == err.OK then
+                        addr_stack @t0, frame.binfo
+                        t1 = mem16[t0 + sproto.ObjectInfo.kind]
+                        if t1 == sproto.OBJECT_KIND_DIRECTORY then
+                            a0 = mem64[t0 + sproto.ObjectInfo.object_id]
+                            mem64[stack + frame.bundle_dir_id] = a0
+                            a1 = mem16[t0 + sproto.ObjectInfo.flags]
+                            mem64[stack + frame.bundle_dir_flags] = a1
+                            goto .launch_dir_bundle
+                        elseif t1 == sproto.OBJECT_KIND_FILE then
+                            t1 = mem64[t0 + sproto.ObjectInfo.size_bytes]
+                            if t1 ~= 0 then
+                                a2 = mem64[t0 + sproto.ObjectInfo.object_id]
+                                t1 = 0
+                                mem64[stack + frame.tmp_vmo] = t1
+                                movi @a0, HANDLE_GFS_ROOT
+                                addr @a1, sst
+                                a1 += SessionState.fs_port_h
+                                addr_stack @a3, frame.tmp_vmo
+                                invoke storage.map_file_as_memory
+                                if r0 == err.OK then
+                                    bundle_vmo = mem64[stack + frame.tmp_vmo]
+                                    if bundle_vmo ~= 0 then
+                                        goto .launch_grd_bundle
+                                    end
+                                end
+                            end
+                        end
                     end
-                    bundle_vmo := r0
                 end
 
-                // 3. Map bundle GRD1 RO & locate app.toml
+                // Fallback: load legacy GRD1 .app bundle from initrd by basename
+                addr @t0, sst
+                a0 = mem64[t0 + SessionState.initrd_va]
+                a1 = mem64[t0 + SessionState.initrd_bytes]
+                addr @a2, base_name_buf
+                a3 = 0                  // data VMO, not exec!
+                invoke load_vmo_from_grd
+                if r0 == 0 then
+                    goto .fail
+                end
+                bundle_vmo := r0
+
+            .launch_grd_bundle:
+                // Case 2: Legacy GRD1 .app file bundle (map RO, find app.toml, extract entry, pass RO VMO at Slot 6)
                 a0 := bundle_vmo
                 movi @a1, rt.MAGIC_GRD1
                 a2 = st.Grd1Header.SIZE
@@ -1894,7 +2038,6 @@ region text, exec, align=16
                     goto .fail
                 end
 
-                // 4. Parse app.toml via std/toml.asm (session_core.parse_app_manifest)
                 addr @t0, grd_out_ptr
                 a0 = mem64[t0]
                 addr @t0, grd_out_len
@@ -1905,7 +2048,6 @@ region text, exec, align=16
                     goto .fail
                 end
 
-                // 5. Select executable image VmObj
                 addr @t0, manifest_buf
                 a0:32 = mem32[t0 + core.AppManifest.runtime]
                 if a0:32 == core.RUNTIME_KAHLUA then
@@ -1945,7 +2087,106 @@ region text, exec, align=16
                 invoke usys.u_syscall5
                 bundle_va = 0
                 bundle_mlen = 0
+                goto .spawn_setup
 
+            .launch_dir_bundle:
+                // Case 1: Native macOS-style .app/ directory bundle on GFS
+                // 3a. Open & parse app.toml inside bundle_dir_id
+                a0 = mem64[stack + frame.bundle_dir_id]
+                invoke load_manifest_from_dir
+                if r0 == 0 then
+                    goto .fail
+                end
+
+                // 3b. Select executable image VmObj
+                addr @t0, manifest_buf
+                a0:32 = mem32[t0 + core.AppManifest.runtime]
+                if a0:32 == core.RUNTIME_KAHLUA then
+                    // Reuse SHARED sealed RO milotic.gex code VmObj — ZERO shared memory/failure domain!
+                    addr @t1, sst
+                    exec_h = mem64[t1 + SessionState.milotic_vmo]
+                    if exec_h == 0 then
+                        goto .fail
+                    end
+                    t1 = 0
+                    mem64[stack + frame.own_exec] = t1
+                elseif a0:32 == core.RUNTIME_GEX then
+                    // Open manifest.entry (e.g. "main.gex") inside bundle_dir_id, copy into fresh W^X sealed VmObj
+                    a0 = mem64[stack + frame.bundle_dir_id]
+                    addr @t0, manifest_buf
+                    a1 := t0
+                    a1 += core.AppManifest.entry
+                    a2:32 = mem32[t0 + core.AppManifest.entry_len]
+                    invoke load_gfs_child_vmo
+                    if r0 == 0 then
+                        goto .fail
+                    end
+                    bundle_vmo := r0
+                    mem64[stack + frame.b_total] = r1
+                    bundle_mlen := r1
+                    bundle_mlen += 4095
+                    movi @t0, typ.PAGE_MASK
+                    bundle_mlen &= t0
+
+                    movi @a0, HANDLE_SELF_SPACE
+                    a1 = 0
+                    a2 := bundle_vmo
+                    a3 = 0
+                    a4 := bundle_mlen
+                    a5 = mm.VM_PROT_READ
+                    invoke usys.u_sys_vm_map
+                    if r1 ~= err.OK then
+                        goto .fail
+                    end
+                    bundle_va := r0
+
+                    a0 := bundle_va
+                    a1 = mem64[stack + frame.b_total]
+                    a2 = 1                  // W^X seal as VMO_F_SEALED_EXEC
+                    invoke create_vmo_from_bytes
+                    exec_h := r0
+
+                    // Unmap & close source file VMO immediately
+                    a0 := bundle_vmo
+                    a1 := bundle_va
+                    a2 := bundle_mlen
+                    invoke rt.free_vmo
+                    bundle_vmo = 0
+                    bundle_va = 0
+                    bundle_mlen = 0
+
+                    if exec_h == 0 then
+                        goto .fail
+                    end
+                    t1 = 1
+                    mem64[stack + frame.own_exec] = t1
+                else
+                    goto .fail
+                end
+
+                // 3c. Derive scoped Storage Protocol ChannelEnd anchored at bundle_dir_id for Slot 6 (HANDLE_BUNDLE)
+                // Immutable system bundles receive READ | ENUMERATE | INSPECT; writable user bundles also get WRITE | FLUSH.
+                movi @a3, typ.RIGHT_READ | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
+                t0 = mem64[stack + frame.bundle_dir_flags]
+                t0 &= sproto.OBJECT_INFO_FLAG_READ_ONLY
+                if t0 == 0 then
+                    movi @t1, typ.RIGHT_WRITE | typ.RIGHT_FLUSH
+                    a3 |= t1
+                end
+                movi @a0, HANDLE_GFS_ROOT
+                addr @a1, sst
+                a1 += SessionState.fs_port_h
+                a2 = mem64[stack + frame.bundle_dir_id]
+                invoke storage.derive_root
+                if r1 ~= err.OK then
+                    goto .fail
+                end
+                if r0 == 0 then
+                    goto .fail
+                end
+                mem64[stack + frame.bundle_ch] = r0
+
+            .spawn_setup:
                 // 6. Create fresh isolated child Job (32..128 MiB quota, 64 max handles)
                 movi @a0, 33554432
                 a1 = 3
@@ -1981,11 +2222,11 @@ region text, exec, align=16
                     goto .fail
                 end
 
-                // 8. Build strict least-privilege HandleGrant table (Slots 3..6 + approved Slot 7 ONLY!)
+                // 8. Build strict least-privilege HandleGrant table (Slots 3..6 + approved Slot 7 & Slot 8 ONLY!)
                 //    Slot 3 = HANDLE_WINDOW (GRANT_MOVE)
                 //    Slot 4 = HANDLE_FONTS  (GRANT_DUP RO)
                 //    Slot 5 = HANDLE_ICONS  (GRANT_DUP RO)
-                //    Slot 6 = HANDLE_BUNDLE (GRANT_MOVE RO)
+                //    Slot 6 = HANDLE_BUNDLE (GRANT_MOVE: derived Storage ChannelEnd for .app/ dir OR RO VmObj for legacy GRD1)
                 addr @a0, grants_buf
                 a1 := app_w
                 a2 = 3
@@ -2034,11 +2275,19 @@ region text, exec, align=16
                 a0 *= t0
                 addr @t0, grants_buf
                 a0 += t0
-                a1 := bundle_vmo
-                a2 = 6
-                movi @a3, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT
-                a4 = st.GRANT_MOVE
-                invoke fill_grant
+                a1 = mem64[stack + frame.bundle_ch]
+                if a1 ~= 0 then
+                    a2 = 6
+                    movi @a3, typ.RIGHT_ALL
+                    a4 = st.GRANT_MOVE
+                    invoke fill_grant
+                else
+                    a1 := bundle_vmo
+                    a2 = 6
+                    movi @a3, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT
+                    a4 = st.GRANT_MOVE
+                    invoke fill_grant
+                end
                 t0 = mem64[stack + frame.gcnt]
                 t0 += 1
                 mem64[stack + frame.gcnt] = t0
@@ -2155,6 +2404,7 @@ region text, exec, align=16
                 app_w = 0
                 bundle_vmo = 0
                 t0 = 0
+                mem64[stack + frame.bundle_ch] = t0
                 mem64[stack + frame.opt_ch] = t0
                 mem64[stack + frame.storage_ch] = t0
 
@@ -2173,6 +2423,8 @@ region text, exec, align=16
             .fail:
                 addr @a0, str_launch_fail
                 invoke log_cstr
+                a0 = mem64[stack + frame.bundle_ch]
+                invoke close_if_nonzero
                 a0 = mem64[stack + frame.storage_ch]
                 invoke close_if_nonzero
                 a0 = mem64[stack + frame.opt_ch]
@@ -2984,7 +3236,7 @@ region text, exec, align=16
             a3 += SessionState.pelipper_ctl
             invoke spawn_panel_service
 
-            // 10. Load /settings/desktop.toml (if GFS mounted), push appearance/prefs & discover /apps/*.app catalog
+            // 10. Load /Settings/desktop.toml (if GFS mounted), push appearance/prefs & discover /Applications/*.app catalog
             invoke load_desktop_toml
             invoke send_appearance_to_porygon
             invoke discover_and_push_app_catalog
@@ -2997,9 +3249,9 @@ region text, exec, align=16
             end
             invoke send_prefs_to_all
 
-            // 11. Launch Terminal.app (from /apps/Terminal.app bundle or initrd terminal.gex fallback)
+            // 11. Launch Terminal.app (from /Applications/Terminal.app bundle or initrd terminal.gex fallback)
             addr @a0, str_terminal_app
-            a1 = 18
+            a1 = 26
             invoke launch_app_bundle
             if r0 == 0 then
                 addr @a0, str_terminal_gex
@@ -3007,13 +3259,13 @@ region text, exec, align=16
                 invoke launch_bare_gex_from_initrd
             end
 
-            // Auto-launch Onboarding.app ONLY when /apps/Onboarding.app exists on GFS AND onboarding_complete == 0
+            // Auto-launch Onboarding.app ONLY when /Applications/Onboarding.app exists on GFS AND onboarding_complete == 0
             if ev_cnt ~= 0 then
                 addr @t0, desktop_cfg
                 t1:32 = mem32[t0 + core.DesktopConfig.onboarding_complete]
                 if t1:32 == 0 then
                     addr @a0, str_onboarding_app
-                    a1 = 20
+                    a1 = 28
                     invoke launch_app_bundle
                 end
             end
