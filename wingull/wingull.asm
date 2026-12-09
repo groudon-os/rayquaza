@@ -66,8 +66,10 @@ struct HostState, layout=c
     cur_slot:       u32         // +0x6C
     should_exit:    u32         // +0x70
     wait_configure: u32         // +0x74  1 while awaiting EVENT_CONFIGURED after MSG_OPEN resize
+    need_zone_sync: u32         // +0x78  1 when MSG_SET_PANEL_ZONE must fire after next present
+    _pad_z:         u32         // +0x7C
 end
-assert HostState.SIZE == 0x78
+assert HostState.SIZE == 0x80
 assert HostState.ALIGN == 8
 
 // ============================================================================
@@ -335,27 +337,20 @@ region text, exec, align=16
                     addr @t0, pstate
                     a1:32 = mem32[t0 + core.PanelState.scale_q16]
                     invoke math.scale_q16_min1
-                    a0 := kgrab
                     a1 := r0
+                    a0 := kgrab
                     invoke ensure_pool_size
                     addr @t0, hst
                     t1 = 0
                     mem32[t0 + HostState.wait_configure] = t1:32
+                    t1 = 1
+                    mem32[t0 + HostState.need_zone_sync] = t1:32
+                    addr @t0, pstate
+                    mem32[t0 + core.PanelState.dirty] = t1:32
                 else
                     addr @t0, hst
                     t1 = 1
                     mem32[t0 + HostState.wait_configure] = t1:32
-                end
-
-                // Trigger MSG_SET_PANEL_ZONE on any resize so Porygon repaints any newly uncovered area cleanly!
-                addr @t0, hst
-                t1 = mem64[t0 + HostState.vmo_va]
-                if t1 ~= 0 then
-                    movi @a0, proto.HANDLE_WINDOW
-                    a1 = proto.MSG_SET_PANEL_ZONE
-                    a2 = 0
-                    movi @a3, (1 << 16) | core.BAR_HEIGHT_PT
-                    invoke window.send_header
                 end
             end
             ret
@@ -723,6 +718,19 @@ region text, exec, align=16
                 addr @t0, hst
                 slot ^= 1
                 mem32[t0 + HostState.cur_slot] = slot:32
+
+                // Send MSG_SET_PANEL_ZONE AFTER present_damage so Porygon repaints newly uncovered
+                // desktop area without ever compositing a blank VMO or half-resized panel buffer.
+                t1:32 = mem32[t0 + HostState.need_zone_sync]
+                if t1:32 ~= 0 then
+                    t1 = 0
+                    mem32[t0 + HostState.need_zone_sync] = t1:32
+                    movi @a0, proto.HANDLE_WINDOW
+                    a1 = proto.MSG_SET_PANEL_ZONE
+                    a2 = 0
+                    movi @a3, (1 << 16) | core.BAR_HEIGHT_PT
+                    invoke window.send_header
+                end
             .done:
             end
             ret
@@ -997,8 +1005,8 @@ region text, exec, align=16
             addr @a0, pstate
             invoke core.init
             invoke usys.u_clock_monotonic
-            addr @a0, pstate
             a1 := r0
+            addr @a0, pstate
             addr @a2, act_buf
             invoke core.on_clock_tick
 
@@ -1008,9 +1016,9 @@ region text, exec, align=16
             a2 = 8
             invoke map_ro_pack
             if r0 ~= 0 then
-                addr @a0, font_svc
-                a1 := r0
                 a2 := r1
+                a1 := r0
+                addr @a0, font_svc
                 addr @a3, font_cache
                 movi @a4, FONT_CACHE_CAP
                 invoke font.init
@@ -1048,8 +1056,8 @@ region text, exec, align=16
             addr @t0, hst
             mem64[t0 + HostState.port_h] = r0
 
-            a0 = sc.SYS_PORT_BIND
             a1 := r0
+            a0 = sc.SYS_PORT_BIND
             movi @a2, proto.HANDLE_WINDOW
             a3 = ipc.SIG_READABLE | ipc.SIG_PEER_CLOSED
             a4 = KEY_WINDOW
@@ -1119,8 +1127,8 @@ region text, exec, align=16
                     invoke drain_shell_events
                 elseif a0 == KEY_TIMER then
                     invoke usys.u_clock_monotonic
-                    addr @a0, pstate
                     a1 := r0
+                    addr @a0, pstate
                     addr @a2, act_buf
                     invoke core.on_clock_tick
                     if r0 ~= core.ACTION_NONE then

@@ -1748,6 +1748,7 @@ _gfx_vec_render:
     end
 
     function put_px_blend(s: *blit.BlitSurface, x: i32, y: i32, argb: u32)
+        if x < s.clip_x0 or y < s.clip_y0 or x >= s.clip_x1 or y >= s.clip_y1 then return end
         if x < 0 or y < 0 or x >= (s.width as i32) or y >= (s.height as i32) then return end
         local idx: u64 = ((y as u64) * (s.stride_px as u64)) + (x as u64)
         local pixels: *u32 = s.pixels as *u32
@@ -1832,6 +1833,16 @@ _gfx_vec_render:
         local w_px: i32 = sc1(w_pt, q)
         local h_px: i32 = sc1(h_pt, q)
         local rad_px: i32 = sc1(8, q)
+        local bar_h_px: i32 = sc1(BAR_HEIGHT_PT as i32, q)
+
+        // Clip popover shadow & caret below the 28pt top bar so zero shadow/caret pixels bleed onto the bar
+        local old_cx0: i32 = s.clip_x0
+        local old_cy0: i32 = s.clip_y0
+        local old_cx1: i32 = s.clip_x1
+        local old_cy1: i32 = s.clip_y1
+        if s.clip_y0 < bar_h_px then
+            s.clip_y0 = bar_h_px
+        end
 
         // 1. Soft elevation drop shadow beneath popover card
         local sh: effects.ShadowSpec
@@ -1850,13 +1861,27 @@ _gfx_vec_render:
         set_rect(&r, x_px, y_px, w_px, h_px)
         draw_card(s, &r, rad_px, bg, border_c, hi_c)
 
-        // 3. Crisp upward triangular arrow caret centered under clicked indicator
+        // 3. Crisp upward triangular arrow caret centered under clicked indicator (meets y = bar_h_px cleanly)
         if caret_x_pt > 0 then
             local cx_pt: i32 = caret_x_pt
             if cx_pt < (x_pt + 16) then cx_pt = x_pt + 16 end
             if cx_pt > (x_pt + w_pt - 16) then cx_pt = x_pt + w_pt - 16 end
-            draw_up_caret(s, sc(cx_pt, q), y_px, sc1(7, q), bg, border_c)
+            local avail_h: i32 = y_px - bar_h_px
+            local max_ch: i32 = sc1(6, q)
+            local min_ch: i32 = sc1(4, q)
+            local caret_h: i32 = avail_h
+            if caret_h > max_ch then caret_h = max_ch end
+            if caret_h < min_ch then caret_h = min_ch end
+            if caret_h > avail_h then caret_h = avail_h end
+            if caret_h > 0 then
+                draw_up_caret(s, sc(cx_pt, q), y_px, caret_h, bg, border_c)
+            end
         end
+
+        s.clip_x0 = old_cx0
+        s.clip_y0 = old_cy0
+        s.clip_x1 = old_cx1
+        s.clip_y1 = old_cy1
     end
 
     function pack_wh(w: i32, h: i32): u64
@@ -1889,8 +1914,46 @@ _gfx_vec_render:
         draw_card(s, &r, sc1(9, q), 0xFFFFFFFF, 0x24000000, 0)
     end
 
+    function utf8_step(ptr: *const u8, pos: u64, len: u64): u64
+        if pos >= len then return 0 end
+        local b: u8 = ptr[pos]
+        local n: u64 = 1
+        if b >= 0xF0 then
+            n = 4
+        elseif b >= 0xE0 then
+            n = 3
+        elseif b >= 0xC0 then
+            n = 2
+        end
+        if pos + n > len then n = len - pos end
+        return n
+    end
+
     function draw_text(env: *const RenderEnv, r: *const BoxRect, ts: *const TextStyle, ptr: *const u8, len: u64)
         if (env.fonts as u64) == 0 or len == 0 then return end
+        if r.w <= 0 or r.h <= 0 then return end
+
+        local s: *blit.BlitSurface = env.surface
+        local old_cx0: i32 = s.clip_x0
+        local old_cy0: i32 = s.clip_y0
+        local old_cx1: i32 = s.clip_x1
+        local old_cy1: i32 = s.clip_y1
+
+        local nx0: i32 = r.x
+        local ny0: i32 = r.y
+        local nx1: i32 = r.x + r.w
+        local ny1: i32 = r.y + r.h
+        if nx0 < old_cx0 then nx0 = old_cx0 end
+        if ny0 < old_cy0 then ny0 = old_cy0 end
+        if nx1 > old_cx1 then nx1 = old_cx1 end
+        if ny1 > old_cy1 then ny1 = old_cy1 end
+        if nx0 >= nx1 or ny0 >= ny1 then return end
+
+        s.clip_x0 = nx0
+        s.clip_y0 = ny0
+        s.clip_x1 = nx1
+        s.clip_y1 = ny1
+
         local ppem_q6: u32 = ((ts.size_pt * ts.scale_q16) + 512) >> 10
         local lm: font.LineMetrics
         local asc: i32 = (ppem_q6 >> 6) as i32
@@ -1911,9 +1974,35 @@ _gfx_vec_render:
         dp.cell_w = 0
         dp._pad = 0
 
+        local tw_px: i32 = (_gfx_measure_text(env.fonts, &dp, ptr, len) + 63) >> 6
         local tx: i32 = r.x
-        if (ts.flags & 2) ~= 0 then
-            local tw_px: i32 = _gfx_measure_text(env.fonts, &dp, ptr, len) >> 6
+        local draw_len: u64 = len
+        local use_ell: bool = false
+        local ell: [3]u8
+        ell[0] = 0xE2
+        ell[1] = 0x80
+        ell[2] = 0xA6
+
+        if tw_px > r.w then
+            tx = r.x
+            local ell_w: i32 = (_gfx_measure_text(env.fonts, &dp, &ell[0], 3) + 63) >> 6
+            if ell_w <= r.w then
+                local avail: i32 = r.w - ell_w
+                local fit: u64 = 0
+                while fit < len do
+                    local step: u64 = utf8_step(ptr, fit, len)
+                    if step == 0 then break end
+                    local sw: i32 = (_gfx_measure_text(env.fonts, &dp, ptr, fit + step) + 63) >> 6
+                    if sw > avail then break end
+                    fit += step
+                end
+                while fit > 0 and ptr[fit - 1] == 32 do
+                    fit -= 1
+                end
+                draw_len = fit
+                use_ell = true
+            end
+        elseif (ts.flags & 2) ~= 0 then
             tx = r.x + ((r.w - tw_px) >> 1)
         end
 
@@ -1922,13 +2011,32 @@ _gfx_vec_render:
             dp.x_q6 = tx << 6
             dp.base_y = base_y + sh_off
             dp.fg_argb = 0xB8000000
-            _gfx_draw_text(env.fonts, env.surface, &dp, ptr, len)
+            local sh_end_q6: i32 = dp.x_q6
+            if draw_len > 0 then
+                sh_end_q6 = _gfx_draw_text(env.fonts, s, &dp, ptr, draw_len)
+            end
+            if use_ell then
+                dp.x_q6 = sh_end_q6
+                _gfx_draw_text(env.fonts, s, &dp, &ell[0], 3)
+            end
         end
 
         dp.x_q6 = tx << 6
         dp.base_y = base_y
         dp.fg_argb = ts.fg
-        _gfx_draw_text(env.fonts, env.surface, &dp, ptr, len)
+        local end_q6: i32 = dp.x_q6
+        if draw_len > 0 then
+            end_q6 = _gfx_draw_text(env.fonts, s, &dp, ptr, draw_len)
+        end
+        if use_ell then
+            dp.x_q6 = end_q6
+            _gfx_draw_text(env.fonts, s, &dp, &ell[0], 3)
+        end
+
+        s.clip_x0 = old_cx0
+        s.clip_y0 = old_cy0
+        s.clip_x1 = old_cx1
+        s.clip_y1 = old_cy1
     end
 
     function draw_icon(env: *const RenderEnv, r: *const BoxRect, name: *const u8, nlen: u64, tint_argb: u32)
@@ -2160,13 +2268,14 @@ _gfx_vec_render:
                         ts.size_pt = 13
                         ts.fg = fg
                         ts.flags = 0
-                        set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 1, q), sc1(row_w - 52, q), sc1(19, q))
+                        set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 2, q), sc1(row_w - 52, q), sc1(17, q))
                         draw_text(env, &r, &ts, &st.catalog[i].name[0], st.catalog[i].name_len as u64)
 
                         ts.face = font.FACE_SANS_REGULAR as u32
                         ts.size_pt = 11
                         ts.fg = fg_muted
-                        set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 18, q), sc1(row_w - 52, q), sc1(16, q))
+                        ts.flags = 0
+                        set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 19, q), sc1(row_w - 52, q), sc1(15, q))
                         draw_text(env, &r, &ts, &st.catalog[i].category[0], st.catalog[i].cat_len as u64)
                         drawn += 1
                     end
@@ -2389,6 +2498,7 @@ _gfx_vec_render:
             fill_box(env.surface, &r, sc1(5, q), hover_bg)
         end
         ts.face = font.FACE_SANS_MEDIUM as u32
+        ts.size_pt = 12
         ts.fg = accent500
         ts.flags = 2
         set_rect(&r, sc(cx + 140, q), sc(CAL_Y + 302, q), sc1(146, q), sc1(28, q))
@@ -2457,6 +2567,7 @@ _gfx_vec_render:
         ts.face = font.FACE_SANS_REGULAR as u32
         ts.size_pt = 12
         ts.fg = fg_muted
+        ts.flags = 0
         set_rect(&r, sc(nx + 24, q), sc(NET_Y + 60, q), sc1(224, q), sc1(20, q))
         if st.net_offline == 0 then
             draw_text(env, &r, &ts, "Interface: virtio-net0 (Connected)", 34)
@@ -2483,6 +2594,7 @@ _gfx_vec_render:
         ts.face = font.FACE_SANS_MEDIUM as u32
         ts.size_pt = 13
         ts.fg = fg
+        ts.flags = 0
         set_rect(&r, sc(nx + 44, q), sc(NET_Y + 138, q), sc1(200, q), sc1(30, q))
         draw_text(env, &r, &ts, "Network Settings...", 19)
     end
@@ -2568,6 +2680,7 @@ _gfx_vec_render:
                 ts.face = font.FACE_SANS_REGULAR as u32
                 ts.size_pt = 11
                 ts.fg = fg_muted
+                ts.flags = 0
                 set_rect(&r, sc(fx + 54, q), sc(ny + 23, q), sc1(NOTIF_W - 74, q), sc1(18, q))
                 draw_text(env, &r, &ts, &st.notifs[ni].body[0], st.notifs[ni].body_len as u64)
                 ni += 1
@@ -2629,6 +2742,7 @@ _gfx_vec_render:
         ts.face = font.FACE_SANS_REGULAR as u32
         ts.size_pt = 12
         ts.fg = fg_muted
+        ts.flags = 0
         set_rect(&r, sc(tx + 56, q), sc(TOAST_Y + 36, q), sc1(TOAST_W - 68, q), sc1(22, q))
         draw_text(env, &r, &ts, &st.notifs[0].body[0], st.notifs[0].body_len as u64)
     end
@@ -2684,6 +2798,7 @@ _gfx_vec_render:
         ts.face = font.FACE_SANS_MEDIUM as u32
         ts.size_pt = 11
         ts.fg = fg_muted
+        ts.flags = 0
         set_rect(&r, sc(qx + 16, q), sc(QUICK_Y + 56, q), sc1(160, q), sc1(18, q))
         draw_text(env, &r, &ts, "Accent Color", 12)
         local ai: u32 = 0
@@ -2703,6 +2818,10 @@ _gfx_vec_render:
         end
 
         // Row 3: Display Scale segmented pills (100% | 125% | 150% | 200%)
+        ts.face = font.FACE_SANS_MEDIUM as u32
+        ts.size_pt = 11
+        ts.fg = fg_muted
+        ts.flags = 0
         set_rect(&r, sc(qx + 16, q), sc(QUICK_Y + 110, q), sc1(160, q), sc1(16, q))
         draw_text(env, &r, &ts, "Display Scale", 13)
         ts.face = font.FACE_SANS_SEMIBOLD as u32

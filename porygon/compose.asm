@@ -49,7 +49,7 @@ contract decode_png_to_wallpaper
     inputs    abi.arg0, abi.arg1
     outputs   abi.ret0
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_max 768
+    stack_max 800
     stack_net 0
 end
 
@@ -1754,38 +1754,41 @@ region text, align=16
                     end
                 end
 
-                // Apply subtle window-open ease-out scale (0.94 -> 1.00 over 120 ms)
-                a0:32 = mem32[slotp + pstate.SurfaceSlot.open_anim_q16]
-                movi @t0, math.SCALE_ONE
-                if a0:32 <u t0:32 then
-                    // s = 61604 + ((3932 * a0) >> 16)
-                    movi @t1, 3932
-                    a0 *= t1
-                    a0 >>= 16
-                    movi @t1, 61604
-                    a0 += t1
-                    a1 := px_w
-                    a1 *= a0
-                    a1 >>= 16
-                    if a1 == 0 then
-                        a1 = 1
+                // Apply subtle window-open ease-out scale (0.94 -> 1.00 over 120 ms; never on ROLE_PANEL)
+                t0:32 = mem32[slotp + pstate.SurfaceSlot.role]
+                if t0:32 ~= proto.ROLE_PANEL then
+                    a0:32 = mem32[slotp + pstate.SurfaceSlot.open_anim_q16]
+                    movi @t0, math.SCALE_ONE
+                    if a0:32 <u t0:32 then
+                        // s = 61604 + ((3932 * a0) >> 16)
+                        movi @t1, 3932
+                        a0 *= t1
+                        a0 >>= 16
+                        movi @t1, 61604
+                        a0 += t1
+                        a1 := px_w
+                        a1 *= a0
+                        a1 >>= 16
+                        if a1 == 0 then
+                            a1 = 1
+                        end
+                        a2 := px_h
+                        a2 *= a0
+                        a2 >>= 16
+                        if a2 == 0 then
+                            a2 = 1
+                        end
+                        t0 := px_w
+                        t0 -= a1
+                        t0 >>= 1
+                        px_x += t0
+                        t0 := px_h
+                        t0 -= a2
+                        t0 >>= 1
+                        px_y += t0
+                        px_w := a1
+                        px_h := a2
                     end
-                    a2 := px_h
-                    a2 *= a0
-                    a2 >>= 16
-                    if a2 == 0 then
-                        a2 = 1
-                    end
-                    t0 := px_w
-                    t0 -= a1
-                    t0 >>= 1
-                    px_x += t0
-                    t0 := px_h
-                    t0 -= a2
-                    t0 >>= 1
-                    px_y += t0
-                    px_w := a1
-                    px_h := a2
                 end
 
                 // Quick reject against clip rect (expanded by 64px for shadow spread)
@@ -1989,8 +1992,23 @@ region text, align=16
                 end
                 mem64[a1 + surface.RetinaBlitSpec.src_pixels] = t0
                 t0:32 = mem32[slotp + pstate.SurfaceSlot.act_width]
-                mem32[a1 + surface.RetinaBlitSpec.src_width] = t0:32
                 t1:32 = mem32[slotp + pstate.SurfaceSlot.act_height]
+                // Never stretch a ROLE_PANEL buffer when panel resizes before MSG_PRESENT:
+                // clamp both src and dst to min(act, px) for a 1:1 unstretched blit.
+                a0:32 = mem32[slotp + pstate.SurfaceSlot.role]
+                if a0:32 == proto.ROLE_PANEL then
+                    if t0:32 <u px_w:32 then
+                        px_w:32 := t0:32
+                    elseif px_w:32 <u t0:32 then
+                        t0:32 := px_w:32
+                    end
+                    if t1:32 <u px_h:32 then
+                        px_h:32 := t1:32
+                    elseif px_h:32 <u t1:32 then
+                        t1:32 := px_h:32
+                    end
+                end
+                mem32[a1 + surface.RetinaBlitSpec.src_width] = t0:32
                 mem32[a1 + surface.RetinaBlitSpec.src_height] = t1:32
                 a0:32 = mem32[slotp + pstate.SurfaceSlot.act_stride_bytes]
                 a0 >>= 2

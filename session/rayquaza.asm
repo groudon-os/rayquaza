@@ -804,13 +804,14 @@ region text, exec, align=16
             ret
         end
 
-    // send_prefs_to_all() — sends desktop_cfg as SHELL_SET_PREFS to Porygon, Wingull, and Pelipper
+    // send_prefs_to_all() — sends desktop_cfg as SHELL_SET_PREFS to Porygon, Wingull, Pelipper & all active settings_chans
     align 4
     send_prefs_to_all:
         do
+            let i @ abi.s0
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
             let t0 @ abi.t0
-            frame save abi.lr, align 16
+            frame save abi.lr, abi.s0, align 16
                 addr @a0, desktop_cfg
                 addr @a1, tx_msg_buf
                 invoke core.fill_prefs_req
@@ -840,6 +841,19 @@ region text, exec, align=16
                     a2 = proto.PrefsRequest.SIZE
                     a3 = 0
                     invoke send_chan_msg
+                end
+
+                i = 0
+                while i <u MAX_SETTINGS_CHANS do
+                    addr @t0, settings_chans
+                    a0 = mem64[t0 + i * 8]
+                    if a0 ~= 0 then
+                        addr @a1, tx_msg_buf
+                        a2 = proto.PrefsRequest.SIZE
+                        a3 = 0
+                        invoke send_chan_msg
+                    end
+                    i += 1
                 end
             end
             ret
@@ -2159,7 +2173,7 @@ region text, exec, align=16
                         a0 *= t0
                         addr @t0, grants_buf
                         a0 += t0
-                        a1 := r0
+                        a1 = mem64[stack + frame.opt_ch]
                         a2 = 7
                         movi @a3, typ.RIGHT_ALL
                         a4 = st.GRANT_MOVE
@@ -2167,6 +2181,19 @@ region text, exec, align=16
                         t0 = mem64[stack + frame.gcnt]
                         t0 += 1
                         mem64[stack + frame.gcnt] = t0
+
+                        // Immediately push current desktop_cfg as SHELL_SET_PREFS so newly spawned
+                        // Settings.app / Onboarding.app starts with authoritative live prefs.
+                        addr @a0, desktop_cfg
+                        addr @a1, tx_msg_buf
+                        invoke core.fill_prefs_req
+                        t0 = mem64[stack + frame.opt_slot]
+                        addr @t1, settings_chans
+                        a0 = mem64[t1 + t0 * 8]
+                        addr @a1, tx_msg_buf
+                        a2 = proto.PrefsRequest.SIZE
+                        a3 = 0
+                        invoke send_chan_msg
                     end
                 end
 
@@ -2508,31 +2535,8 @@ region text, exec, align=16
                         addr @a0, desktop_cfg
                         addr @a1, rx_msg_buf
                         invoke core.apply_prefs_req
-                        // Forward preferences to Porygon, Wingull & Pelipper and persist desktop.toml!
-                        addr @t0, sst
-                        a0 = mem64[t0 + SessionState.porygon_ctl]
-                        if a0 ~= 0 then
-                            addr @a1, rx_msg_buf
-                            a2 := blen
-                            a3 = 0
-                            invoke send_chan_msg
-                        end
-                        addr @t0, sst
-                        a0 = mem64[t0 + SessionState.wingull_ctl]
-                        if a0 ~= 0 then
-                            addr @a1, rx_msg_buf
-                            a2 := blen
-                            a3 = 0
-                            invoke send_chan_msg
-                        end
-                        addr @t0, sst
-                        a0 = mem64[t0 + SessionState.pelipper_ctl]
-                        if a0 ~= 0 then
-                            addr @a1, rx_msg_buf
-                            a2 := blen
-                            a3 = 0
-                            invoke send_chan_msg
-                        end
+                        // Broadcast authoritative desktop_cfg to Porygon, Wingull, Pelipper & open settings apps, then persist
+                        invoke send_prefs_to_all
                         invoke persist_desktop_toml
                     end
 
