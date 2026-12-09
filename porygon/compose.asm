@@ -9,6 +9,7 @@ import "l0/ipc_types.asm" as ipc
 import "l0/dev_types.asm" as devt
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
+import "std/mem.asm" as mem
 import "std/gfx/blit.asm" as blit
 import "std/gfx/png.asm" as png
 import "user/lib/system_calls.asm" as usys
@@ -19,10 +20,6 @@ import "user/lib/gfx/blur_shadow.asm" as effects
 import "user/lib/gfx/vector.asm" as vector
 import "user/lib/rayquaza/protocol.asm" as proto
 import "user/rayquaza/porygon/state.asm" as pstate
-
-if_arch x86
-    bits 64
-end
 
 // ============================================================================
 // Constants
@@ -40,7 +37,7 @@ RETRY_DELAY_NS         = 8000000    // 8 ms retry timer on ERR_AGAIN backpressur
 contract grd1_find
     inputs    abi.arg0
     outputs   abi.ret0, abi.ret1
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 64
     stack_net 0
 end
@@ -48,7 +45,7 @@ end
 contract decode_png_to_wallpaper
     inputs    abi.arg0, abi.arg1
     outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 800
     stack_net 0
 end
@@ -56,7 +53,7 @@ end
 contract fill_fallback_wallpaper
     inputs    none
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 256
     stack_net 0
 end
@@ -64,7 +61,7 @@ end
 contract load_wallpaper_for_theme
     inputs    none
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 832
     stack_net 0
 end
@@ -72,7 +69,7 @@ end
 contract load_custom_wallpaper
     inputs    abi.arg0, abi.arg1
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 896
     stack_net 0
 end
@@ -96,7 +93,7 @@ end
 contract draw_fallback_cursor
     inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 256
     stack_net 0
 end
@@ -104,7 +101,7 @@ end
 contract ensure_cursor_rendered
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 6656
     stack_net 0
 end
@@ -112,7 +109,7 @@ end
 contract render_cursor_bitmap
     inputs    none
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 6784
     stack_net 0
 end
@@ -120,7 +117,7 @@ end
 contract draw_snap_preview
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 640
     stack_net 0
 end
@@ -128,7 +125,7 @@ end
 contract draw_alttab_overlay
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 1408
     stack_net 0
 end
@@ -136,7 +133,7 @@ end
 contract apply_night_light_rect
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 128
     stack_net 0
 end
@@ -152,7 +149,7 @@ end
 contract composite_surface_slot
     inputs    abi.arg0, abi.arg1
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 1152
     stack_net 0
 end
@@ -160,7 +157,7 @@ end
 contract composite_overview
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 1280
     stack_net 0
 end
@@ -168,43 +165,25 @@ end
 contract composite_dirty_rect
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 2048
     stack_net 0
 end
 
-if_arch x86
-    contract flush_client_frame_events
-        inputs    none
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 384
-        stack_net 0
-    end
+contract flush_client_frame_events
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 384
+    stack_net 0
+end
 
-    contract compose_and_present
-        inputs    none
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 7168
-        stack_net 0
-    end
-elseif_arch aarch64
-    contract flush_client_frame_events
-        inputs    none
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 384
-        stack_net 0
-    end
-
-    contract compose_and_present
-        inputs    none
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 7168
-        stack_net 0
-    end
+contract compose_and_present
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 7168
+    stack_net 0
 end
 
 // ============================================================================
@@ -1698,22 +1677,12 @@ region text, align=16
                 mem64[stack + frame.sc_q] = a1
 
                 // Compute physical destination rect
-                a0:32 = mem32[slotp + pstate.SurfaceSlot.x]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[slotp + pstate.SurfaceSlot.x]
                 a1 = mem64[stack + frame.sc_q]
                 invoke math.scale_q16
                 px_x := r0
 
-                a0:32 = mem32[slotp + pstate.SurfaceSlot.y]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[slotp + pstate.SurfaceSlot.y]
                 a1 = mem64[stack + frame.sc_q]
                 invoke math.scale_q16
                 px_y := r0
@@ -1732,24 +1701,14 @@ region text, align=16
                 t0:32 = mem32[slotp + pstate.SurfaceSlot.role]
                 if t0:32 == proto.ROLE_WINDOW then
                     addr @t1, pstate.comp
-                    a0:32 = mem32[t1 + pstate.CompositorState.ws_slide_px]
-                    if a0:32 ~= 0 then
-                        if_arch x86
-                            movsxd @a0, @a0:32
-                        elseif_arch aarch64
-                            sxtw @a0, @a0:32
-                        end
+                    a0 = smem32[t1 + pstate.CompositorState.ws_slide_px]
+                    if a0 ~= 0 then
                         px_x += a0
                     end
                 elseif t0:32 == proto.ROLE_DIALOG then
                     addr @t1, pstate.comp
-                    a0:32 = mem32[t1 + pstate.CompositorState.ws_slide_px]
-                    if a0:32 ~= 0 then
-                        if_arch x86
-                            movsxd @a0, @a0:32
-                        elseif_arch aarch64
-                            sxtw @a0, @a0:32
-                        end
+                    a0 = smem32[t1 + pstate.CompositorState.ws_slide_px]
+                    if a0 ~= 0 then
                         px_x += a0
                     end
                 end
@@ -3770,30 +3729,15 @@ region text, align=16
                                     a0 := r0
                                     invoke pstate.slot_ptr
                                     a5 := r0
-                                    a0:32 = mem32[a5 + pstate.SurfaceSlot.x]
-                                    if_arch x86
-                                        movsxd @a0, @a0:32
-                                    elseif_arch aarch64
-                                        sxtw @a0, @a0:32
-                                    end
+                                    a0 = smem32[a5 + pstate.SurfaceSlot.x]
                                     a1 = mem64[stack + frame.sc_q]
                                     invoke math.scale_q16
                                     addr @t0, pstate.comp
-                                    t1:32 = mem32[t0 + pstate.CompositorState.ws_slide_px]
-                                    if_arch x86
-                                        movsxd @t1, @t1:32
-                                    elseif_arch aarch64
-                                        sxtw @t1, @t1:32
-                                    end
+                                    t1 = smem32[t0 + pstate.CompositorState.ws_slide_px]
                                     r0 += t1
                                     mem64[stack + frame.px_x] = r0
 
-                                    a0:32 = mem32[a5 + pstate.SurfaceSlot.y]
-                                    if_arch x86
-                                        movsxd @a0, @a0:32
-                                    elseif_arch aarch64
-                                        sxtw @a0, @a0:32
-                                    end
+                                    a0 = smem32[a5 + pstate.SurfaceSlot.y]
                                     a1 = mem64[stack + frame.sc_q]
                                     invoke math.scale_q16
                                     mem64[stack + frame.px_y] = r0
@@ -3911,27 +3855,13 @@ region text, align=16
                     t1 = pstate.CURSOR_MAX_PX
                     mem32[a1 + surface.RetinaBlitSpec.src_stride_px] = t1:32
 
-                    a2:32 = mem32[t0 + pstate.CompositorState.pointer_px_x]
-                    a3:32 = mem32[t0 + pstate.CompositorState.cursor_hot_x]
-                    if_arch x86
-                        movsxd @a2, @a2:32
-                        movsxd @a3, @a3:32
-                    elseif_arch aarch64
-                        sxtw @a2, @a2:32
-                        sxtw @a3, @a3:32
-                    end
+                    a2 = smem32[t0 + pstate.CompositorState.pointer_px_x]
+                    a3 = smem32[t0 + pstate.CompositorState.cursor_hot_x]
                     a2 -= a3
                     mem32[a1 + surface.RetinaBlitSpec.dst_x] = a2:32
 
-                    a2:32 = mem32[t0 + pstate.CompositorState.pointer_px_y]
-                    a3:32 = mem32[t0 + pstate.CompositorState.cursor_hot_y]
-                    if_arch x86
-                        movsxd @a2, @a2:32
-                        movsxd @a3, @a3:32
-                    elseif_arch aarch64
-                        sxtw @a2, @a2:32
-                        sxtw @a3, @a3:32
-                    end
+                    a2 = smem32[t0 + pstate.CompositorState.pointer_px_y]
+                    a3 = smem32[t0 + pstate.CompositorState.cursor_hot_y]
                     a2 -= a3
                     mem32[a1 + surface.RetinaBlitSpec.dst_y] = a2:32
 
@@ -4052,25 +3982,11 @@ region text, align=16
                         invoke pstate.add_dirty_px
                     end
                     addr @t0, pstate.comp
-                    a0:32 = mem32[t0 + pstate.CompositorState.pointer_px_x]
-                    a4:32 = mem32[t0 + pstate.CompositorState.cursor_hot_x]
-                    if_arch x86
-                        movsxd @a0, @a0:32
-                        movsxd @a4, @a4:32
-                    elseif_arch aarch64
-                        sxtw @a0, @a0:32
-                        sxtw @a4, @a4:32
-                    end
+                    a0 = smem32[t0 + pstate.CompositorState.pointer_px_x]
+                    a4 = smem32[t0 + pstate.CompositorState.cursor_hot_x]
                     a0 -= a4
-                    a1:32 = mem32[t0 + pstate.CompositorState.pointer_px_y]
-                    a4:32 = mem32[t0 + pstate.CompositorState.cursor_hot_y]
-                    if_arch x86
-                        movsxd @a1, @a1:32
-                        movsxd @a4, @a4:32
-                    elseif_arch aarch64
-                        sxtw @a1, @a1:32
-                        sxtw @a4, @a4:32
-                    end
+                    a1 = smem32[t0 + pstate.CompositorState.pointer_px_y]
+                    a4 = smem32[t0 + pstate.CompositorState.cursor_hot_y]
                     a1 -= a4
                     a2:32 = mem32[t0 + pstate.CompositorState.cursor_w]
                     a3:32 = mem32[t0 + pstate.CompositorState.cursor_h]
@@ -4129,17 +4045,12 @@ region text, align=16
                         t1:32 = mem32[t0 + pstate.CompositorState.screen_h]
                         mem32[a0 + devt.RectU32.h] = t1:32
                     else
-                        a0 := t0
-                        a0 += pstate.CompositorState.dirty_rects
-                        addr @a1, present_rects
+                        addr @a0, present_rects
+                        a1 := t0
+                        a1 += pstate.CompositorState.dirty_rects
                         a2 := rcnt
                         a2 <<= 4
-                        a3 = 0
-                        while a3 <u a2 do
-                            t1 = mem64[a0 + a3]
-                            mem64[a1 + a3] = t1
-                            a3 += 8
-                        end
+                        invoke mem.copy
                     end
                 end
 
@@ -4156,27 +4067,13 @@ region text, align=16
 
                 // Record hotspot-adjusted drawn cursor rect & drag ghost rect
                 addr @t0, pstate.comp
-                a0:32 = mem32[t0 + pstate.CompositorState.pointer_px_x]
-                a1:32 = mem32[t0 + pstate.CompositorState.cursor_hot_x]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                    movsxd @a1, @a1:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                    sxtw @a1, @a1:32
-                end
+                a0 = smem32[t0 + pstate.CompositorState.pointer_px_x]
+                a1 = smem32[t0 + pstate.CompositorState.cursor_hot_x]
                 a0 -= a1
                 mem32[t0 + pstate.CompositorState.cursor_drawn_x] = a0:32
 
-                a0:32 = mem32[t0 + pstate.CompositorState.pointer_px_y]
-                a1:32 = mem32[t0 + pstate.CompositorState.cursor_hot_y]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                    movsxd @a1, @a1:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                    sxtw @a1, @a1:32
-                end
+                a0 = smem32[t0 + pstate.CompositorState.pointer_px_y]
+                a1 = smem32[t0 + pstate.CompositorState.cursor_hot_y]
                 a0 -= a1
                 mem32[t0 + pstate.CompositorState.cursor_drawn_y] = a0:32
 

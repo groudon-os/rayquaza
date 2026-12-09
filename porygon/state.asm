@@ -9,14 +9,11 @@ import "l0/ipc_types.asm" as ipc
 import "l0/dev_types.asm" as devt
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
+import "std/mem.asm" as mem
 import "user/lib/system_calls.asm" as usys
 import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/rayquaza/protocol.asm" as proto
-
-if_arch x86
-    bits 64
-end
 
 // ============================================================================
 // Pre-Wired Porygon Handle Slots & Port Correlation Keys
@@ -241,7 +238,7 @@ assert CompositorState.ALIGN == 8
 contract log_bytes
     inputs    abi.arg0, abi.arg1
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 96
     stack_net 0
 end
@@ -249,7 +246,7 @@ end
 contract log_cstr
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 128
     stack_net 0
 end
@@ -257,7 +254,7 @@ end
 contract log_u64_dec
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 192
     stack_net 0
 end
@@ -265,7 +262,7 @@ end
 contract log_i64_dec
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 224
     stack_net 0
 end
@@ -297,7 +294,7 @@ end
 contract add_dirty_logical
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 160
     stack_net 0
 end
@@ -313,7 +310,7 @@ end
 contract recompute_work_area
     inputs    none
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 96
     stack_net 0
 end
@@ -321,7 +318,7 @@ end
 contract send_channel_bytes_handle
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
     outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 192
     stack_net 0
 end
@@ -329,7 +326,7 @@ end
 contract send_channel_bytes
     inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 224
     stack_net 0
 end
@@ -337,7 +334,7 @@ end
 contract close_drag_handle
     inputs    none
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 64
     stack_net 0
 end
@@ -353,7 +350,7 @@ end
 contract send_header
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
     outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 288
     stack_net 0
 end
@@ -361,7 +358,7 @@ end
 contract send_configure
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 352
     stack_net 0
 end
@@ -369,7 +366,7 @@ end
 contract broadcast_window_list
     inputs    none
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 352
     stack_net 0
 end
@@ -377,7 +374,7 @@ end
 contract unmap_and_close_vmo
     inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 96
     stack_net 0
 end
@@ -385,8 +382,24 @@ end
 contract cleanup_surface
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 480
+    stack_net 0
+end
+
+contract find_topmost_window
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 0
+    stack_net 0
+end
+
+contract dock_clearance_pt
+    inputs    none
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 0
     stack_net 0
 end
 
@@ -600,17 +613,10 @@ region text, align=16
             let t0 @ abi.t0, t1 @ abi.t1
 
             // Sign-extend 32-bit inputs cleanly
-            if_arch x86
-                movsxd @rx0, @rx0:32
-                movsxd @ry0, @ry0:32
-                movsxd @rw, @rw:32
-                movsxd @rh, @rh:32
-            elseif_arch aarch64
-                sxtw @rx0, @rx0:32
-                sxtw @ry0, @ry0:32
-                sxtw @rw, @rw:32
-                sxtw @rh, @rh:32
-            end
+            rx0 = sext32(rx0)
+            ry0 = sext32(ry0)
+            rw = sext32(rw)
+            rh = sext32(rh)
 
             if rw <=s 0 then
                 ret
@@ -689,19 +695,11 @@ region text, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
             let r0 @ abi.ret0, t0 @ abi.t0
             frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
-                if_arch x86
-                    movsxd @lx, @a0:32
-                    movsxd @ly, @a1:32
-                    movsxd @lw, @a2:32
-                    movsxd @lh, @a3:32
-                    movsxd @t0, @a4:32
-                elseif_arch aarch64
-                    sxtw @lx, @a0:32
-                    sxtw @ly, @a1:32
-                    sxtw @lw, @a2:32
-                    sxtw @lh, @a3:32
-                    sxtw @t0, @a4:32
-                end
+                lx = sext32(a0)
+                ly = sext32(a1)
+                lw = sext32(a2)
+                lh = sext32(a3)
+                t0 = sext32(a4)
                 lx -= t0
                 ly -= t0
                 t0 <<= 1
@@ -966,12 +964,7 @@ region text, align=16
             end
 
             // Otherwise use hover surface's requested cursor_kind
-            a0:32 = mem32[t0 + CompositorState.hover_slot]
-            if_arch x86
-                movsxd @a0, @a0:32
-            elseif_arch aarch64
-                sxtw @a0, @a0:32
-            end
+            a0 = smem32[t0 + CompositorState.hover_slot]
             if a0 >=s 0 then
                 if a0 <s MAX_SURFACES then
                     movi @t1, SurfaceSlot.SIZE
@@ -1137,12 +1130,9 @@ region text, align=16
 
                             if wcnt <u proto.MAX_WINDOW_LIST then
                                 // Zero 80B WindowSummary
-                                a0 = 0
-                                t1 = 0
-                                while a0 <u proto.WindowSummary.SIZE do
-                                    mem64[dst + a0] = t1
-                                    a0 += 8
-                                end
+                                a0 := dst
+                                a1 = proto.WindowSummary.SIZE
+                                invoke mem.zero
                                 t0:32 = mem32[slotp + SurfaceSlot.surface_id]
                                 mem32[dst + proto.WindowSummary.surface_id] = t0:32
                                 t0:32 = mem32[slotp + SurfaceSlot.workspace]
@@ -1150,37 +1140,27 @@ region text, align=16
                                 t0:32 = mem32[slotp + SurfaceSlot.states]
                                 mem32[dst + proto.WindowSummary.states] = t0:32
 
-                                a1:32 = mem32[slotp + SurfaceSlot.title_len]
-                                if a1 >u 31 then
-                                    a1 = 31
+                                a2:32 = mem32[slotp + SurfaceSlot.title_len]
+                                if a2 >u 31 then
+                                    a2 = 31
                                 end
-                                mem16[dst + proto.WindowSummary.title_len] = a1
-                                a2 := slotp
-                                a2 += SurfaceSlot.title
-                                a3 := dst
-                                a3 += proto.WindowSummary.title
-                                a0 = 0
-                                while a0 <u a1 do
-                                    t0 = mem8[a2 + a0]
-                                    mem8[a3 + a0] = t0
-                                    a0 += 1
-                                end
+                                mem16[dst + proto.WindowSummary.title_len] = a2
+                                a0 := dst
+                                a0 += proto.WindowSummary.title
+                                a1 := slotp
+                                a1 += SurfaceSlot.title
+                                invoke mem.copy
 
-                                a1:32 = mem32[slotp + SurfaceSlot.app_id_len]
-                                if a1 >u 31 then
-                                    a1 = 31
+                                a2:32 = mem32[slotp + SurfaceSlot.app_id_len]
+                                if a2 >u 31 then
+                                    a2 = 31
                                 end
-                                mem16[dst + proto.WindowSummary.app_id_len] = a1
-                                a2 := slotp
-                                a2 += SurfaceSlot.app_id
-                                a3 := dst
-                                a3 += proto.WindowSummary.app_id
-                                a0 = 0
-                                while a0 <u a1 do
-                                    t0 = mem8[a2 + a0]
-                                    mem8[a3 + a0] = t0
-                                    a0 += 1
-                                end
+                                mem16[dst + proto.WindowSummary.app_id_len] = a2
+                                a0 := dst
+                                a0 += proto.WindowSummary.app_id
+                                a1 := slotp
+                                a1 += SurfaceSlot.app_id
+                                invoke mem.copy
 
                                 dst += proto.WindowSummary.SIZE
                                 wcnt += 1
@@ -1327,12 +1307,9 @@ region text, align=16
                 end
 
                 // Zero entire SurfaceSlot
-                a0 = 0
-                t0 = 0
-                while a0 <u SurfaceSlot.SIZE do
-                    mem64[slotp + a0] = t0
-                    a0 += 8
-                end
+                a0 := slotp
+                a1 = SurfaceSlot.SIZE
+                invoke mem.zero
 
                 // Clear dangling compositor references
                 addr @t0, comp
@@ -1366,46 +1343,14 @@ region text, align=16
 
                 // Pick next highest-Z visible window on active workspace to focus if needed
                 addr @t0, comp
-                t1:32 = mem32[t0 + CompositorState.focused_slot]
-                if_arch x86
-                    movsxd @t1, @t1:32
-                elseif_arch aarch64
-                    sxtw @t1, @t1:32
-                end
+                t1 = smem32[t0 + CompositorState.focused_slot]
                 if t1 <s 0 then
-                    a0 = 0
-                    a1 = SLOT_NONE      // best_slot
-                    a2 = 0              // best_z
-                    a3:32 = mem32[t0 + CompositorState.active_workspace]
-                    while a0 <u MAX_SURFACES do
-                        a4 := a0
-                        movi @t1, SurfaceSlot.SIZE
-                        a4 *= t1
-                        addr @t1, surfaces
-                        a4 += t1
-                        t1:32 = mem32[a4 + SurfaceSlot.in_use]
-                        if t1:32 >=u 2 then
-                            t1:32 = mem32[a4 + SurfaceSlot.role]
-                            if t1:32 == proto.ROLE_WINDOW then
-                                t1:32 = mem32[a4 + SurfaceSlot.workspace]
-                                if t1:32 == a3:32 then
-                                    t1:32 = mem32[a4 + SurfaceSlot.states]
-                                    t1 &= proto.STATE_MINIMIZED
-                                    if t1 == 0 then
-                                        t1:32 = mem32[a4 + SurfaceSlot.z_order]
-                                        if t1 >=u a2 then
-                                            a2 := t1
-                                            a1 := a0
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                        a0 += 1
-                    end
-                    if a1 >=s 0 then
-                        mem32[t0 + CompositorState.focused_slot] = a1:32
-                        a0 := a1
+                    a0:32 = mem32[t0 + CompositorState.active_workspace]
+                    invoke find_topmost_window
+                    if r0 >=s 0 then
+                        addr @t0, comp
+                        mem32[t0 + CompositorState.focused_slot] = r0:32
+                        a0 := r0
                         invoke slot_ptr
                         slotp := r0
                         t1:32 = mem32[slotp + SurfaceSlot.states]
@@ -1425,6 +1370,73 @@ region text, align=16
                 invoke broadcast_window_list
             .done:
             end
+            ret
+        end
+
+    // find_topmost_window(workspace: u32) -> ret0 = slot_idx (or SLOT_NONE if none)
+    // Scans MAX_SURFACES for the highest-Z non-minimized ROLE_WINDOW on workspace.
+    align 4
+    find_topmost_window:
+        do
+            let ws @ abi.arg0, i @ abi.arg1, best_s @ abi.arg2, best_z @ abi.arg3, slotp @ abi.arg4
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            best_s = SLOT_NONE
+            best_z = 0
+            addr @slotp, surfaces
+            i = 0
+            while i <u MAX_SURFACES do
+                t0:32 = mem32[slotp + SurfaceSlot.in_use]
+                if t0:32 >=u 2 then
+                    t0:32 = mem32[slotp + SurfaceSlot.role]
+                    if t0:32 == proto.ROLE_WINDOW then
+                        t0:32 = mem32[slotp + SurfaceSlot.workspace]
+                        if t0:32 == ws:32 then
+                            t0:32 = mem32[slotp + SurfaceSlot.states]
+                            t0 &= proto.STATE_MINIMIZED
+                            if t0 == 0 then
+                                t1:32 = mem32[slotp + SurfaceSlot.z_order]
+                                if best_s <s 0 then
+                                    best_s := i
+                                    best_z := t1
+                                elseif t1 >=u best_z then
+                                    best_s := i
+                                    best_z := t1
+                                end
+                            end
+                        end
+                    end
+                end
+                slotp += SurfaceSlot.SIZE
+                i += 1
+            end
+            r0 := best_s
+            ret
+        end
+
+    // dock_clearance_pt() -> ret0 = DOCK_CLEARANCE_PT if an ANCHOR_BOTTOM panel is active, else 0
+    align 4
+    dock_clearance_pt:
+        do
+            let i @ abi.t1, slotp @ abi.arg1
+            let r0 @ abi.ret0, t0 @ abi.t0
+            addr @slotp, surfaces
+            i = 0
+            while i <u MAX_SURFACES do
+                t0:32 = mem32[slotp + SurfaceSlot.in_use]
+                if t0:32 >=u 2 then
+                    t0:32 = mem32[slotp + SurfaceSlot.role]
+                    if t0:32 == proto.ROLE_PANEL then
+                        t0:32 = mem32[slotp + SurfaceSlot.anchor]
+                        if t0:32 == proto.ANCHOR_BOTTOM then
+                            r0 = DOCK_CLEARANCE_PT
+                            ret
+                        end
+                    end
+                end
+                slotp += SurfaceSlot.SIZE
+                i += 1
+            end
+            r0 = 0
             ret
         end
 

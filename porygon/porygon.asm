@@ -17,6 +17,7 @@ import "l0/ipc_types.asm" as ipc
 import "l0/dev_types.asm" as devt
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
+import "std/mem.asm" as mem
 import "std/enc/codec.asm" as codec
 import "std/compress/deflate.asm" as deflate
 import "std/gfx/png.asm" as png
@@ -33,10 +34,6 @@ import "user/rayquaza/porygon/anim.asm" as anim
 import "user/rayquaza/porygon/compose.asm" as comp
 import "user/rayquaza/porygon/input.asm" as inp
 
-if_arch x86
-    bits 64
-end
-
 export _start
 
 // ============================================================================
@@ -46,7 +43,7 @@ export _start
 contract try_modeset
     inputs    abi.arg0, abi.arg1
     outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 96
     stack_net 0
 end
@@ -54,7 +51,7 @@ end
 contract init_display
     inputs    none
     outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 256
     stack_net 0
 end
@@ -62,7 +59,7 @@ end
 contract init_optional_handles
     inputs    none
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 256
     stack_net 0
 end
@@ -70,43 +67,25 @@ end
 contract recv_channel_msg
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
     outputs   abi.ret0, abi.ret1
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 160
     stack_net 0
 end
 
-if_arch x86
-    contract handle_shell_messages
-        inputs    none
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 7168
-        stack_net 0
-    end
+contract handle_shell_messages
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 7168
+    stack_net 0
+end
 
-    contract handle_client_messages
-        inputs    abi.arg0
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 1024
-        stack_net 0
-    end
-elseif_arch aarch64
-    contract handle_shell_messages
-        inputs    none
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 7168
-        stack_net 0
-    end
-
-    contract handle_client_messages
-        inputs    abi.arg0
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 1024
-        stack_net 0
-    end
+contract handle_client_messages
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1024
+    stack_net 0
 end
 
 // ============================================================================
@@ -610,7 +589,8 @@ region text, exec, align=16
                 addr @t0, rx_msg_buf
                 kind = mem16[t0 + proto.Header.kind]
 
-                if kind == proto.SHELL_ADD_CLIENT then
+                match kind
+                when proto.SHELL_ADD_CLIENT then
                     if rxh == 0 then
                         goto .loop
                     end
@@ -650,7 +630,7 @@ region text, exec, align=16
                         invoke usys.u_syscall5
                     end
 
-                elseif kind == proto.SHELL_ACTIVATE_WINDOW then
+                when proto.SHELL_ACTIVATE_WINDOW then
                     addr @t0, rx_msg_buf
                     a0:32 = mem32[t0 + proto.Header.aux]
                     invoke pstate.find_slot_by_id
@@ -679,7 +659,7 @@ region text, exec, align=16
                         invoke pstate.mark_full_repaint
                     end
 
-                elseif kind == proto.SHELL_MINIMIZE_WINDOW then
+                when proto.SHELL_MINIMIZE_WINDOW then
                     addr @t0, rx_msg_buf
                     a0:32 = mem32[t0 + proto.Header.aux]
                     invoke pstate.find_slot_by_id
@@ -689,7 +669,7 @@ region text, exec, align=16
                         invoke inp.apply_window_state
                     end
 
-                elseif kind == proto.SHELL_CLOSE_WINDOW then
+                when proto.SHELL_CLOSE_WINDOW then
                     addr @t0, rx_msg_buf
                     a0:32 = mem32[t0 + proto.Header.aux]
                     invoke pstate.find_slot_by_id
@@ -703,12 +683,12 @@ region text, exec, align=16
                         invoke pstate.send_header
                     end
 
-                elseif kind == proto.SHELL_SWITCH_WORKSPACE then
+                when proto.SHELL_SWITCH_WORKSPACE then
                     addr @t0, rx_msg_buf
                     a0:32 = mem32[t0 + proto.Header.aux]
                     invoke inp.switch_workspace
 
-                elseif kind == proto.SHELL_TOGGLE_OVERVIEW then
+                when proto.SHELL_TOGGLE_OVERVIEW then
                     invoke inp.toggle_overview
                     addr @a0, str_overview_pfx
                     invoke pstate.log_cstr
@@ -718,7 +698,7 @@ region text, exec, align=16
                     addr @a0, str_nl
                     invoke pstate.log_cstr
 
-                elseif kind == proto.SHELL_SET_APPEARANCE then
+                when proto.SHELL_SET_APPEARANCE then
                     if blen >=u proto.AppearanceRequest.SIZE then
                         // Track whether theme or scale changed
                         i = 0               // bit0 = theme changed, bit1 = scale changed
@@ -828,7 +808,7 @@ region text, exec, align=16
                         invoke pstate.broadcast_window_list
                     end
 
-                elseif kind == proto.SHELL_SET_WALLPAPER then
+                when proto.SHELL_SET_WALLPAPER then
                     if rxh ~= 0 then
                         addr @t0, rx_msg_buf
                         a1:32 = mem32[t0 + proto.Header.aux]
@@ -837,7 +817,7 @@ region text, exec, align=16
                         rxh = 0
                     end
 
-                elseif kind == proto.SHELL_SET_PREFS then
+                when proto.SHELL_SET_PREFS then
                     if blen >=u proto.PrefsRequest.SIZE then
                         i = 0               // 1 if night_light changed
                         addr @a0, rx_msg_buf
@@ -963,7 +943,8 @@ region text, exec, align=16
                 kind = mem16[a5 + proto.Header.kind]
 
                 // ---- MSG_OPEN ----
-                if kind == proto.MSG_OPEN then
+                match kind
+                when proto.MSG_OPEN then
                     if blen <u proto.OpenRequest.SIZE then
                         goto .drop_rx_h
                     end
@@ -1028,36 +1009,33 @@ region text, exec, align=16
                         a2 = 47
                     end
                     mem32[slotp + pstate.SurfaceSlot.title_len] = a2:32
-                    a0 := a5
-                    a0 += proto.OpenRequest.title
+                    a0 := slotp
+                    a0 += pstate.SurfaceSlot.title
+                    a1 := a5
+                    a1 += proto.OpenRequest.title
+                    invoke mem.copy
+                    a2:32 = mem32[slotp + pstate.SurfaceSlot.title_len]
                     a1 := slotp
                     a1 += pstate.SurfaceSlot.title
-                    a3 = 0
-                    while a3 <u a2 do
-                        t1 = mem8[a0 + a3]
-                        mem8[a1 + a3] = t1
-                        a3 += 1
-                    end
                     t1 = 0
-                    mem8[a1 + a3] = t1
+                    mem8[a1 + a2] = t1
 
+                    addr @a5, rx_msg_buf
                     a2:32 = mem32[a5 + proto.OpenRequest.app_id_len]
                     if a2 >u 47 then
                         a2 = 47
                     end
                     mem32[slotp + pstate.SurfaceSlot.app_id_len] = a2:32
-                    a0 := a5
-                    a0 += proto.OpenRequest.app_id
+                    a0 := slotp
+                    a0 += pstate.SurfaceSlot.app_id
+                    a1 := a5
+                    a1 += proto.OpenRequest.app_id
+                    invoke mem.copy
+                    a2:32 = mem32[slotp + pstate.SurfaceSlot.app_id_len]
                     a1 := slotp
                     a1 += pstate.SurfaceSlot.app_id
-                    a3 = 0
-                    while a3 <u a2 do
-                        t1 = mem8[a0 + a3]
-                        mem8[a1 + a3] = t1
-                        a3 += 1
-                    end
                     t1 = 0
-                    mem8[a1 + a3] = t1
+                    mem8[a1 + a2] = t1
 
                     // Assign workspace, Z order, panel visibility & mark open (in_use = 2)
                     addr @t0, pstate.comp
@@ -1156,13 +1134,8 @@ region text, exec, align=16
                             t0 = 0
                             t1 = 0
                         end
-                        if_arch x86
-                            movsxd @t0, @t0:32
-                            movsxd @t1, @t1:32
-                        elseif_arch aarch64
-                            sxtw @t0, @t0:32
-                            sxtw @t1, @t1:32
-                        end
+                        t0 = sext32(t0)
+                        t1 = sext32(t1)
                         a2:32 = mem32[slotp + pstate.SurfaceSlot.anchor]
                         a3:32 = mem32[slotp + pstate.SurfaceSlot.exclusive_zone]
                         a2 += t0
@@ -1215,25 +1188,8 @@ region text, exec, align=16
                         mem32[slotp + pstate.SurfaceSlot.y] = a1:32
                     elseif a1:32 == proto.ROLE_DIALOG then
                         // Compute bottom dock clearance (DOCK_CLEARANCE_PT if an ANCHOR_BOTTOM panel exists)
-                        a2 = 0                              // dock_clear
-                        a3 = 0
-                        while a3 <u pstate.MAX_SURFACES do
-                            a0 := a3
-                            invoke pstate.slot_ptr
-                            t0:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
-                            if t0:32 >=u 2 then
-                                t0:32 = mem32[r0 + pstate.SurfaceSlot.role]
-                                if t0:32 == proto.ROLE_PANEL then
-                                    t0:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
-                                    if t0:32 == proto.ANCHOR_BOTTOM then
-                                        a2 = pstate.DOCK_CLEARANCE_PT
-                                        break
-                                    end
-                                end
-                            end
-                            a3 += 1
-                        end
-                        mem64[stack + frame.old_vmo] = a2   // dock_clear
+                        invoke pstate.dock_clearance_pt
+                        mem64[stack + frame.old_vmo] = r0   // dock_clear
                         addr @t0, pstate.comp
                         a0:32 = mem32[t0 + pstate.CompositorState.screen_h]
                         a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
@@ -1258,17 +1214,10 @@ region text, exec, align=16
                         if a4 ~= 0 then
                             t0:32 = mem32[a4 + pstate.SurfaceSlot.workspace]
                             mem32[slotp + pstate.SurfaceSlot.workspace] = t0:32
-                            a0:32 = mem32[a4 + pstate.SurfaceSlot.x]
-                            a1:32 = mem32[a4 + pstate.SurfaceSlot.y]
+                            a0 = smem32[a4 + pstate.SurfaceSlot.x]
+                            a1 = smem32[a4 + pstate.SurfaceSlot.y]
                             a2:32 = mem32[a4 + pstate.SurfaceSlot.width]
                             a3:32 = mem32[a4 + pstate.SurfaceSlot.height]
-                            if_arch x86
-                                movsxd @a0, @a0:32
-                                movsxd @a1, @a1:32
-                            elseif_arch aarch64
-                                sxtw @a0, @a0:32
-                                sxtw @a1, @a1:32
-                            end
                             t0:32 = mem32[slotp + pstate.SurfaceSlot.width]
                             t1:32 = mem32[slotp + pstate.SurfaceSlot.height]
                             a2 -= t0
@@ -1335,25 +1284,8 @@ region text, exec, align=16
                         mem32[slotp + pstate.SurfaceSlot.saved_y] = a1:32
                     else
                         // ROLE_WINDOW: reserve bottom dock clearance (DOCK_CLEARANCE_PT when ANCHOR_BOTTOM panel exists)
-                        a2 = 0                              // dock_clear
-                        a3 = 0
-                        while a3 <u pstate.MAX_SURFACES do
-                            a0 := a3
-                            invoke pstate.slot_ptr
-                            t0:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
-                            if t0:32 >=u 2 then
-                                t0:32 = mem32[r0 + pstate.SurfaceSlot.role]
-                                if t0:32 == proto.ROLE_PANEL then
-                                    t0:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
-                                    if t0:32 == proto.ANCHOR_BOTTOM then
-                                        a2 = pstate.DOCK_CLEARANCE_PT
-                                        break
-                                    end
-                                end
-                            end
-                            a3 += 1
-                        end
-                        mem64[stack + frame.old_vmo] = a2   // dock_clear
+                        invoke pstate.dock_clearance_pt
+                        mem64[stack + frame.old_vmo] = r0   // dock_clear
                         addr @t0, pstate.comp
                         a0:32 = mem32[t0 + pstate.CompositorState.screen_h]
                         a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
@@ -1470,37 +1402,9 @@ region text, exec, align=16
                         addr @t0, pstate.comp
                         t1:32 = mem32[t0 + pstate.CompositorState.focused_slot]
                         if t1:32 == sidx:32 then
-                            a0 = 0
-                            a1 = pstate.SLOT_NONE
-                            a2 = 0
-                            a3:32 = mem32[t0 + pstate.CompositorState.active_workspace]
-                            while a0 <u pstate.MAX_SURFACES do
-                                a4 := a0
-                                movi @t1, pstate.SurfaceSlot.SIZE
-                                a4 *= t1
-                                addr @t1, pstate.surfaces
-                                a4 += t1
-                                t1:32 = mem32[a4 + pstate.SurfaceSlot.in_use]
-                                if t1:32 >=u 2 then
-                                    t1:32 = mem32[a4 + pstate.SurfaceSlot.role]
-                                    if t1:32 == proto.ROLE_WINDOW then
-                                        t1:32 = mem32[a4 + pstate.SurfaceSlot.workspace]
-                                        if t1:32 == a3:32 then
-                                            t1:32 = mem32[a4 + pstate.SurfaceSlot.states]
-                                            t1 &= proto.STATE_MINIMIZED
-                                            if t1 == 0 then
-                                                t1:32 = mem32[a4 + pstate.SurfaceSlot.z_order]
-                                                if t1 >=u a2 then
-                                                    a2 := t1
-                                                    a1 := a0
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
-                                a0 += 1
-                            end
-                            a0 := a1
+                            a0:32 = mem32[t0 + pstate.CompositorState.active_workspace]
+                            invoke pstate.find_topmost_window
+                            a0 := r0
                             invoke inp.set_focus
                         end
                     end
@@ -1509,7 +1413,7 @@ region text, exec, align=16
                     invoke pstate.broadcast_window_list
 
                 // ---- MSG_ATTACH_BUFFERS ----
-                elseif kind == proto.MSG_ATTACH_BUFFERS then
+                when proto.MSG_ATTACH_BUFFERS then
                     if blen <u proto.AttachBuffersRequest.SIZE then
                         goto .drop_rx_h
                     end
@@ -1612,7 +1516,7 @@ region text, exec, align=16
                     rxh = 0                     // ownership transferred to pend_vmo!
 
                 // ---- MSG_PRESENT ----
-                elseif kind == proto.MSG_PRESENT then
+                when proto.MSG_PRESENT then
                     if blen <u proto.PresentRequest.SIZE then
                         goto .drop_rx_h
                     end
@@ -1724,23 +1628,13 @@ region text, exec, align=16
                     // Compute surface physical origin for translating buffer-local DamageRects
                     addr @t0, pstate.comp
                     a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
-                    a0:32 = mem32[slotp + pstate.SurfaceSlot.x]
-                    if_arch x86
-                        movsxd @a0, @a0:32
-                    elseif_arch aarch64
-                        sxtw @a0, @a0:32
-                    end
+                    a0 = smem32[slotp + pstate.SurfaceSlot.x]
                     invoke math.scale_q16
                     mem64[stack + frame.surf_px_x] = r0
 
                     addr @t0, pstate.comp
                     a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
-                    a0:32 = mem32[slotp + pstate.SurfaceSlot.y]
-                    if_arch x86
-                        movsxd @a0, @a0:32
-                    elseif_arch aarch64
-                        sxtw @a0, @a0:32
-                    end
+                    a0 = smem32[slotp + pstate.SurfaceSlot.y]
                     invoke math.scale_q16
                     mem64[stack + frame.surf_px_y] = r0
 
@@ -1778,30 +1672,28 @@ region text, exec, align=16
                     invoke pstate.add_dirty_logical
 
                 // ---- MSG_SET_TITLE ----
-                elseif kind == proto.MSG_SET_TITLE then
+                when proto.MSG_SET_TITLE then
                     if blen >=u proto.TitleRequest.SIZE then
-                        a0:32 = mem32[a5 + proto.TitleRequest.title_len]
-                        if a0 >u 47 then
-                            a0 = 47
+                        a2:32 = mem32[a5 + proto.TitleRequest.title_len]
+                        if a2 >u 47 then
+                            a2 = 47
                         end
-                        mem32[slotp + pstate.SurfaceSlot.title_len] = a0:32
-                        a2 := a5
-                        a2 += proto.TitleRequest.title
-                        a3 := slotp
-                        a3 += pstate.SurfaceSlot.title
-                        a1 = 0
-                        while a1 <u a0 do
-                            t0 = mem8[a2 + a1]
-                            mem8[a3 + a1] = t0
-                            a1 += 1
-                        end
+                        mem32[slotp + pstate.SurfaceSlot.title_len] = a2:32
+                        a0 := slotp
+                        a0 += pstate.SurfaceSlot.title
+                        a1 := a5
+                        a1 += proto.TitleRequest.title
+                        invoke mem.copy
+                        a2:32 = mem32[slotp + pstate.SurfaceSlot.title_len]
+                        a0 := slotp
+                        a0 += pstate.SurfaceSlot.title
                         t0 = 0
-                        mem8[a3 + a1] = t0
+                        mem8[a0 + a2] = t0
                         invoke pstate.broadcast_window_list
                     end
 
                 // ---- MSG_BEGIN_MOVE (strictly validated against live press_serial!) ----
-                elseif kind == proto.MSG_BEGIN_MOVE then
+                when proto.MSG_BEGIN_MOVE then
                     a0:32 = mem32[a5 + proto.Header.serial]
                     a1:32 = mem32[slotp + pstate.SurfaceSlot.press_serial]
                     addr @t0, pstate.comp
@@ -1905,7 +1797,7 @@ region text, exec, align=16
                     invoke pstate.log_cstr
 
                 // ---- MSG_BEGIN_RESIZE (strictly validated against live press_serial & 8-edge mask!) ----
-                elseif kind == proto.MSG_BEGIN_RESIZE then
+                when proto.MSG_BEGIN_RESIZE then
                     a0:32 = mem32[a5 + proto.Header.serial]
                     a1:32 = mem32[slotp + pstate.SurfaceSlot.press_serial]
                     a4:32 = mem32[a5 + proto.Header.aux]
@@ -1965,7 +1857,7 @@ region text, exec, align=16
                     invoke pstate.log_cstr
 
                 // ---- MSG_BEGIN_DRAG (strictly serial-validated inter-process Drag-and-Drop!) ----
-                elseif kind == proto.MSG_BEGIN_DRAG then
+                when proto.MSG_BEGIN_DRAG then
                     if blen <u proto.DragRequest.SIZE then
                         goto .bad_drag
                     end
@@ -1998,22 +1890,20 @@ region text, exec, align=16
                     mem32[t0 + pstate.CompositorState.grab_serial] = t1:32
                     t1:32 = mem32[a5 + proto.DragRequest.kind]
                     mem32[t0 + pstate.CompositorState.drag_kind] = t1:32
-                    a0:32 = mem32[a5 + proto.DragRequest.payload_len]
-                    if a0 >u 63 then
-                        a0 = 63
+                    a2:32 = mem32[a5 + proto.DragRequest.payload_len]
+                    if a2 >u 63 then
+                        a2 = 63
                     end
-                    mem32[t0 + pstate.CompositorState.drag_payload_len] = a0:32
-                    a2 := a5
-                    a2 += proto.DragRequest.payload
+                    mem32[t0 + pstate.CompositorState.drag_payload_len] = a2:32
+                    addr @a0, pstate.drag_payload
+                    a1 := a5
+                    a1 += proto.DragRequest.payload
+                    invoke mem.copy
+                    addr @t0, pstate.comp
+                    a2:32 = mem32[t0 + pstate.CompositorState.drag_payload_len]
                     addr @a3, pstate.drag_payload
-                    a1 = 0
-                    while a1 <u a0 do
-                        t1 = mem8[a2 + a1]
-                        mem8[a3 + a1] = t1
-                        a1 += 1
-                    end
                     t1 = 0
-                    mem8[a3 + a1] = t1
+                    mem8[a3 + a2] = t1
 
                     mem64[t0 + pstate.CompositorState.drag_handle] = rxh
                     rxh = 0                     // ownership moved to drag_handle!
@@ -2026,7 +1916,7 @@ region text, exec, align=16
                     invoke pstate.log_cstr
 
                 // ---- MSG_SET_CURSOR ----
-                elseif kind == proto.MSG_SET_CURSOR then
+                when proto.MSG_SET_CURSOR then
                     a0:32 = mem32[a5 + proto.Header.aux]
                     if a0 >=u pstate.CURSOR_KIND_COUNT then
                         a0 = proto.CURSOR_DEFAULT
@@ -2037,84 +1927,65 @@ region text, exec, align=16
                     mem32[t0 + pstate.CompositorState.needs_compose] = t1:32
 
                 // ---- MSG_CLIPBOARD_SET (strictly focus-gated!) ----
-                elseif kind == proto.MSG_CLIPBOARD_SET then
+                when proto.MSG_CLIPBOARD_SET then
                     addr @t0, pstate.comp
-                    t1:32 = mem32[t0 + pstate.CompositorState.focused_slot]
-                    if_arch x86
-                        movsxd @t1, @t1:32
-                    elseif_arch aarch64
-                        sxtw @t1, @t1:32
-                    end
+                    t1 = smem32[t0 + pstate.CompositorState.focused_slot]
                     if t1 == sidx then
-                        a0 := blen
-                        a0 -= proto.Header.SIZE
+                        a2 := blen
+                        a2 -= proto.Header.SIZE
                         a1:32 = mem32[a5 + proto.Header.aux]
-                        if a1 <u a0 then
-                            a0 := a1
+                        if a1 <u a2 then
+                            a2 := a1
                         end
                         movi @t1, pstate.CLIPBOARD_MAX_BYTES
-                        if a0 >u t1 then
-                            a0 := t1
+                        if a2 >u t1 then
+                            a2 := t1
                         end
-                        mem32[t0 + pstate.CompositorState.clipboard_len] = a0:32
-                        a2 := a5
-                        a2 += proto.Header.SIZE
-                        addr @a3, pstate.clipboard_buf
-                        a1 = 0
-                        while a1 <u a0 do
-                            t1 = mem8[a2 + a1]
-                            mem8[a3 + a1] = t1
-                            a1 += 1
-                        end
+                        mem32[t0 + pstate.CompositorState.clipboard_len] = a2:32
+                        addr @a0, pstate.clipboard_buf
+                        a1 := a5
+                        a1 += proto.Header.SIZE
+                        invoke mem.copy
                     end
 
                 // ---- MSG_CLIPBOARD_GET (strictly focus-gated -> EVENT_CLIPBOARD_DATA!) ----
-                elseif kind == proto.MSG_CLIPBOARD_GET then
+                when proto.MSG_CLIPBOARD_GET then
                     addr @t0, pstate.comp
-                    t1:32 = mem32[t0 + pstate.CompositorState.focused_slot]
-                    if_arch x86
-                        movsxd @t1, @t1:32
-                    elseif_arch aarch64
-                        sxtw @t1, @t1:32
-                    end
+                    t1 = smem32[t0 + pstate.CompositorState.focused_slot]
                     if t1 == sidx then
-                        a0:32 = mem32[t0 + pstate.CompositorState.clipboard_len]
+                        a2:32 = mem32[t0 + pstate.CompositorState.clipboard_len]
                         movi @t1, pstate.CLIPBOARD_MAX_BYTES
-                        if a0 >u t1 then
-                            a0 := t1
+                        if a2 >u t1 then
+                            a2 := t1
                         end
-                        addr @a1, pstate.clip_tx_buf
+                        addr @a0, pstate.clip_tx_buf
                         t1 = proto.EVENT_CLIPBOARD_DATA
-                        mem16[a1 + proto.Header.kind] = t1
+                        mem16[a0 + proto.Header.kind] = t1
                         t1 = 0
-                        mem16[a1 + proto.Header.flags] = t1
-                        a2 := a0
-                        a2 += proto.Header.SIZE
-                        mem32[a1 + proto.Header.size] = a2:32
-                        mem32[a1 + proto.Header.serial] = t1:32
-                        mem32[a1 + proto.Header.aux] = a0:32
+                        mem16[a0 + proto.Header.flags] = t1
+                        t0 := a2
+                        t0 += proto.Header.SIZE
+                        mem32[a0 + proto.Header.size] = t0:32
+                        mem32[a0 + proto.Header.serial] = t1:32
+                        mem32[a0 + proto.Header.aux] = a2:32
 
-                        a3 := a1
-                        a3 += proto.Header.SIZE
-                        addr @a4, pstate.clipboard_buf
-                        t0 = 0
-                        while t0 <u a0 do
-                            t1 = mem8[a4 + t0]
-                            mem8[a3 + t0] = t1
-                            t0 += 1
-                        end
+                        a0 += proto.Header.SIZE
+                        addr @a1, pstate.clipboard_buf
+                        invoke mem.copy
+                        addr @a1, pstate.clip_tx_buf
+                        a2:32 = mem32[a1 + proto.Header.size]
                         a0 = mem64[slotp + pstate.SurfaceSlot.channel]
                         invoke pstate.send_channel_bytes
                     end
 
                 // ---- MSG_REQUEST_STATE ----
-                elseif kind == proto.MSG_REQUEST_STATE then
+                when proto.MSG_REQUEST_STATE then
                     a0 := sidx
                     a1:32 = mem32[a5 + proto.Header.aux]
                     invoke inp.apply_window_state
 
                 // ---- MSG_SET_PANEL_ZONE ----
-                elseif kind == proto.MSG_SET_PANEL_ZONE then
+                when proto.MSG_SET_PANEL_ZONE then
                     a0:32 = mem32[a5 + proto.Header.aux]
                     a1 := a0
                     a1 &= 0xFFFF
@@ -2126,7 +1997,7 @@ region text, exec, align=16
                     invoke pstate.mark_full_repaint
 
                 // ---- MSG_SET_SIZE (programmatic ROLE_WINDOW resize: aux = (w_pt << 16) | h_pt) ----
-                elseif kind == proto.MSG_SET_SIZE then
+                when proto.MSG_SET_SIZE then
                     a0:32 = mem32[slotp + pstate.SurfaceSlot.in_use]
                     if a0:32 >=u 2 then
                         a0:32 = mem32[slotp + pstate.SurfaceSlot.role]
@@ -2179,12 +2050,7 @@ region text, exec, align=16
                                     mem32[slotp + pstate.SurfaceSlot.saved_width] = a1:32
                                     mem32[slotp + pstate.SurfaceSlot.saved_height] = a2:32
 
-                                    a0:32 = mem32[slotp + pstate.SurfaceSlot.x]
-                                    if_arch x86
-                                        movsxd @a0, @a0:32
-                                    elseif_arch aarch64
-                                        sxtw @a0, @a0:32
-                                    end
+                                    a0 = smem32[slotp + pstate.SurfaceSlot.x]
                                     a3:32 = mem32[a4 + pstate.CompositorState.work_x]
                                     t0:32 = mem32[a4 + pstate.CompositorState.work_w]
                                     t0 += a3
@@ -2200,12 +2066,7 @@ region text, exec, align=16
                                     mem32[slotp + pstate.SurfaceSlot.x] = a0:32
                                     mem32[slotp + pstate.SurfaceSlot.saved_x] = a0:32
 
-                                    a0:32 = mem32[slotp + pstate.SurfaceSlot.y]
-                                    if_arch x86
-                                        movsxd @a0, @a0:32
-                                    elseif_arch aarch64
-                                        sxtw @a0, @a0:32
-                                    end
+                                    a0 = smem32[slotp + pstate.SurfaceSlot.y]
                                     a3:32 = mem32[a4 + pstate.CompositorState.work_y]
                                     t0:32 = mem32[a4 + pstate.CompositorState.work_h]
                                     t0 += a3
@@ -2230,7 +2091,7 @@ region text, exec, align=16
                     end
 
                 // ---- MSG_CLOSE ----
-                elseif kind == proto.MSG_CLOSE then
+                when proto.MSG_CLOSE then
                     addr @a0, str_closed_pfx
                     invoke pstate.log_cstr
                     a0 := slotp
@@ -2414,6 +2275,7 @@ region text, exec, align=16
             goto .event_loop
         end
 
+    emit mem.text
     emit usys.text
     emit codec.text
     emit deflate.text

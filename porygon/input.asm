@@ -6,15 +6,12 @@ import "l0/types.asm" as typ
 import "l0/dev_types.asm" as devt
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
+import "std/mem.asm" as mem
 import "user/lib/system_calls.asm" as usys
 import "user/lib/gfx/math.asm" as math
 import "user/lib/rayquaza/protocol.asm" as proto
 import "user/rayquaza/porygon/state.asm" as pstate
 import "user/rayquaza/porygon/anim.asm" as anim
-
-if_arch x86
-    bits 64
-end
 
 // ============================================================================
 // Constants
@@ -58,7 +55,7 @@ end
 contract set_focus
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 448
     stack_net 0
 end
@@ -66,7 +63,7 @@ end
 contract send_pointer_event
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 416
     stack_net 0
 end
@@ -74,7 +71,7 @@ end
 contract send_scroll_event
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 416
     stack_net 0
 end
@@ -82,7 +79,7 @@ end
 contract apply_window_state
     inputs    abi.arg0, abi.arg1
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 544
     stack_net 0
 end
@@ -98,7 +95,7 @@ end
 contract alttab_step
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 352
     stack_net 0
 end
@@ -106,7 +103,7 @@ end
 contract alttab_commit
     inputs    none
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 640
     stack_net 0
 end
@@ -114,93 +111,65 @@ end
 contract deliver_drag_drop
     inputs    abi.arg0, abi.arg1
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 576
     stack_net 0
 end
 
-if_arch x86
-    contract switch_workspace
-        inputs    abi.arg0
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 640
-        stack_net 0
-    end
+contract switch_workspace
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 640
+    stack_net 0
+end
 
-    contract toggle_overview
-        inputs    none
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 576
-        stack_net 0
-    end
-elseif_arch aarch64
-    contract switch_workspace
-        inputs    abi.arg0
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 640
-        stack_net 0
-    end
-
-    contract toggle_overview
-        inputs    none
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 576
-        stack_net 0
-    end
+contract toggle_overview
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 576
+    stack_net 0
 end
 
 contract dismiss_popovers
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 384
+    stack_net 0
+end
+
+contract dismiss_key_grab_panel
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 512
     stack_net 0
 end
 
 contract handle_grab_motion
     inputs    abi.arg0, abi.arg1
     outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    clobbers  abi.volatile_gp, flags
     stack_max 576
     stack_net 0
 end
 
-if_arch x86
-    contract handle_overview_click
-        inputs    abi.arg0, abi.arg1
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 768
-        stack_net 0
-    end
+contract handle_overview_click
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 768
+    stack_net 0
+end
 
-    contract drain_hardware_input
-        inputs    none
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 1024
-        stack_net 0
-    end
-elseif_arch aarch64
-    contract handle_overview_click
-        inputs    abi.arg0, abi.arg1
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 768
-        stack_net 0
-    end
-
-    contract drain_hardware_input
-        inputs    none
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 1024
-        stack_net 0
-    end
+contract drain_hardware_input
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1024
+    stack_net 0
 end
 
 // ============================================================================
@@ -305,13 +274,8 @@ region text, align=16
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
             frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
-                if_arch x86
-                    movsxd @lx, @a0:32
-                    movsxd @ly, @a1:32
-                elseif_arch aarch64
-                    sxtw @lx, @a0:32
-                    sxtw @ly, @a1:32
-                end
+                lx = sext32(a0)
+                ly = sext32(a1)
 
                 pass = 0
                 while pass <u 5 do
@@ -384,15 +348,8 @@ region text, align=16
                         end
 
                         // Bounds check: x <= lx < x + width && y <= ly < y + height
-                        t0:32 = mem32[a3 + pstate.SurfaceSlot.x]
-                        t1:32 = mem32[a3 + pstate.SurfaceSlot.width]
-                        if_arch x86
-                            movsxd @t0, @t0:32
-                            movsxd @t1, @t1:32
-                        elseif_arch aarch64
-                            sxtw @t0, @t0:32
-                            sxtw @t1, @t1:32
-                        end
+                        t0 = smem32[a3 + pstate.SurfaceSlot.x]
+                        t1 = smem32[a3 + pstate.SurfaceSlot.width]
                         if lx <s t0 then
                             goto .next_s
                         end
@@ -401,15 +358,8 @@ region text, align=16
                             goto .next_s
                         end
 
-                        t0:32 = mem32[a3 + pstate.SurfaceSlot.y]
-                        t1:32 = mem32[a3 + pstate.SurfaceSlot.height]
-                        if_arch x86
-                            movsxd @t0, @t0:32
-                            movsxd @t1, @t1:32
-                        elseif_arch aarch64
-                            sxtw @t0, @t0:32
-                            sxtw @t1, @t1:32
-                        end
+                        t0 = smem32[a3 + pstate.SurfaceSlot.y]
+                        t1 = smem32[a3 + pstate.SurfaceSlot.height]
                         if ly <s t0 then
                             goto .next_s
                         end
@@ -453,19 +403,10 @@ region text, align=16
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
             frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
-                if_arch x86
-                    movsxd @new_s, @a0:32
-                elseif_arch aarch64
-                    sxtw @new_s, @a0:32
-                end
+                new_s = sext32(a0)
 
                 addr @t0, pstate.comp
-                old_s:32 = mem32[t0 + pstate.CompositorState.focused_slot]
-                if_arch x86
-                    movsxd @old_s, @old_s:32
-                elseif_arch aarch64
-                    sxtw @old_s, @old_s:32
-                end
+                old_s = smem32[t0 + pstate.CompositorState.focused_slot]
 
                 if new_s == old_s then
                     // Still raise Z order if valid window
@@ -577,13 +518,8 @@ region text, align=16
             frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(ev: u8[proto.PointerEvent.SIZE], sc_q: u64, xq8: u64, yq8: u64), align 16
                 slotp := a0
                 kind := a1
-                if_arch x86
-                    movsxd @pxx, @a2:32
-                    movsxd @pxy, @a3:32
-                elseif_arch aarch64
-                    sxtw @pxx, @a2:32
-                    sxtw @pxy, @a3:32
-                end
+                pxx = sext32(a2)
+                pxy = sext32(a3)
                 btn := a4
                 pser := a5
 
@@ -592,12 +528,7 @@ region text, align=16
                 mem64[stack + frame.sc_q] = a1
 
                 // Surface origin in physical px -> local delta -> Q24.8 logical points
-                a0:32 = mem32[slotp + pstate.SurfaceSlot.x]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[slotp + pstate.SurfaceSlot.x]
                 a1 = mem64[stack + frame.sc_q]
                 invoke math.scale_q16
                 t0 := r0
@@ -607,12 +538,7 @@ region text, align=16
                 invoke math.px_to_pt_q8
                 mem64[stack + frame.xq8] = r0
 
-                a0:32 = mem32[slotp + pstate.SurfaceSlot.y]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[slotp + pstate.SurfaceSlot.y]
                 a1 = mem64[stack + frame.sc_q]
                 invoke math.scale_q16
                 t0 := r0
@@ -667,25 +593,15 @@ region text, align=16
             end
             frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(ev: u8[proto.PointerEvent.SIZE], sc_q: u64, xq8: u64, yq8: u64), align 16
                 slotp := a0
-                if_arch x86
-                    movsxd @pxx, @a1:32
-                    movsxd @pxy, @a2:32
-                elseif_arch aarch64
-                    sxtw @pxx, @a1:32
-                    sxtw @pxy, @a2:32
-                end
+                pxx = sext32(a1)
+                pxy = sext32(a2)
                 scy := a3
 
                 addr @t0, pstate.comp
                 a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
                 mem64[stack + frame.sc_q] = a1
 
-                a0:32 = mem32[slotp + pstate.SurfaceSlot.x]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[slotp + pstate.SurfaceSlot.x]
                 a1 = mem64[stack + frame.sc_q]
                 invoke math.scale_q16
                 t0 := r0
@@ -695,12 +611,7 @@ region text, align=16
                 invoke math.px_to_pt_q8
                 mem64[stack + frame.xq8] = r0
 
-                a0:32 = mem32[slotp + pstate.SurfaceSlot.y]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[slotp + pstate.SurfaceSlot.y]
                 a1 = mem64[stack + frame.sc_q]
                 invoke math.scale_q16
                 t0 := r0
@@ -868,11 +779,7 @@ region text, align=16
         do
             let pslot @ abi.arg0, want_id @ abi.arg1, i @ abi.arg2, ptr @ abi.arg3
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
-            if_arch x86
-                movsxd @pslot, @pslot:32
-            elseif_arch aarch64
-                sxtw @pslot, @pslot:32
-            end
+            pslot = sext32(pslot)
             if pslot <s 0 then
                 r0 = pstate.SLOT_NONE
                 ret
@@ -1090,13 +997,8 @@ region text, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
             frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(buf: u8[proto.DropEvent.SIZE + 64], xq8: u64, yq8: u64, dkind: u64), align 16
-                if_arch x86
-                    movsxd @pxx, @a0:32
-                    movsxd @pxy, @a1:32
-                elseif_arch aarch64
-                    sxtw @pxx, @a0:32
-                    sxtw @pxy, @a1:32
-                end
+                pxx = sext32(a0)
+                pxy = sext32(a1)
 
                 addr @t0, pstate.comp
                 sc_q:32 = mem32[t0 + pstate.CompositorState.scale_q16]
@@ -1129,12 +1031,7 @@ region text, align=16
                 slotp := r0
 
                 // Compute surface-local drop coords in Q24.8 points
-                a0:32 = mem32[slotp + pstate.SurfaceSlot.x]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[slotp + pstate.SurfaceSlot.x]
                 a1 := sc_q
                 invoke math.scale_q16
                 t0 := r0
@@ -1144,12 +1041,7 @@ region text, align=16
                 invoke math.px_to_pt_q8
                 mem64[stack + frame.xq8] = r0
 
-                a0:32 = mem32[slotp + pstate.SurfaceSlot.y]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[slotp + pstate.SurfaceSlot.y]
                 a1 := sc_q
                 invoke math.scale_q16
                 t0 := r0
@@ -1185,12 +1077,8 @@ region text, align=16
                 a0 := t0
                 a0 += proto.DropEvent.SIZE
                 addr @a1, pstate.drag_payload
-                a2 = 0
-                while a2 <u plen do
-                    t1 = mem8[a1 + a2]
-                    mem8[a0 + a2] = t1
-                    a2 += 1
-                end
+                a2 := plen
+                invoke mem.copy
 
                 // Send DropEvent + optional moved handle
                 a0 = mem64[slotp + pstate.SurfaceSlot.channel]
@@ -1266,37 +1154,9 @@ region text, align=16
                 end
 
                 // Find highest-Z visible window on target workspace
-                best_s = pstate.SLOT_NONE
-                best_z = 0
-                i = 0
-                while i <u pstate.MAX_SURFACES do
-                    a0 := i
-                    invoke pstate.slot_ptr
-                    t0:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
-                    if t0:32 >=u 2 then
-                        t0:32 = mem32[r0 + pstate.SurfaceSlot.role]
-                        if t0:32 == proto.ROLE_WINDOW then
-                            t0:32 = mem32[r0 + pstate.SurfaceSlot.workspace]
-                            if t0:32 == ws:32 then
-                                t0:32 = mem32[r0 + pstate.SurfaceSlot.states]
-                                t0 &= proto.STATE_MINIMIZED
-                                if t0 == 0 then
-                                    t0:32 = mem32[r0 + pstate.SurfaceSlot.z_order]
-                                    if best_s <s 0 then
-                                        best_s := i
-                                        best_z := t0
-                                    elseif t0 >=u best_z then
-                                        best_s := i
-                                        best_z := t0
-                                    end
-                                end
-                            end
-                        end
-                    end
-                    i += 1
-                end
-
-                a0 := best_s
+                a0 := ws
+                invoke pstate.find_topmost_window
+                a0 := r0
                 invoke set_focus
                 invoke pstate.mark_full_repaint
                 invoke pstate.broadcast_window_list
@@ -1365,11 +1225,7 @@ region text, align=16
             let keep @ abi.s0, i @ abi.s1
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, r0 @ abi.ret0, t0 @ abi.t0
             frame save abi.lr, abi.s0, abi.s1, align 16
-                if_arch x86
-                    movsxd @keep, @a0:32
-                elseif_arch aarch64
-                    sxtw @keep, @a0:32
-                end
+                keep = sext32(a0)
                 i = 0
                 while i <u pstate.MAX_SURFACES do
                     if i ~= keep then
@@ -1393,6 +1249,40 @@ region text, align=16
             ret
         end
 
+    // dismiss_key_grab_panel(except_slot: i32)
+    // Dismisses a focused FLAG_KEY_GRAB panel (Wingull popover / Pelipper context menu) unless it is except_slot.
+    align 4
+    dismiss_key_grab_panel:
+        do
+            let ex @ abi.arg0, r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            ex = sext32(ex)
+            addr @t0, pstate.comp
+            t0 = smem32[t0 + pstate.CompositorState.focused_slot]
+            if t0 <s 0 then
+                ret
+            end
+            if t0 == ex then
+                ret
+            end
+            if t0 >=s pstate.MAX_SURFACES then
+                ret
+            end
+            frame save abi.lr, align 16
+                ex := t0
+                invoke pstate.slot_ptr
+                t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                if t1:32 == proto.ROLE_PANEL then
+                    t1:32 = mem32[r0 + pstate.SurfaceSlot.surface_flags]
+                    t1 &= proto.FLAG_KEY_GRAB
+                    if t1 ~= 0 then
+                        ex = pstate.SLOT_NONE
+                        invoke set_focus
+                    end
+                end
+            end
+            ret
+        end
+
     // handle_grab_motion(px_x: i32, px_y: i32)
     align 4
     handle_grab_motion:
@@ -1402,13 +1292,8 @@ region text, align=16
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
             frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(gmode: u64, gedges: u64, nx: u64, ny: u64, nw: u64, nh: u64, size_chg: u64, lx: u64, ly: u64), align 16
-                if_arch x86
-                    movsxd @pxx, @a0:32
-                    movsxd @pxy, @a1:32
-                elseif_arch aarch64
-                    sxtw @pxx, @a0:32
-                    sxtw @pxy, @a1:32
-                end
+                pxx = sext32(a0)
+                pxy = sext32(a1)
 
                 addr @t0, pstate.comp
                 a0:32 = mem32[t0 + pstate.CompositorState.grab_mode]
@@ -1423,12 +1308,7 @@ region text, align=16
                 mem64[stack + frame.gedges] = a1
                 sc_q:32 = mem32[t0 + pstate.CompositorState.scale_q16]
 
-                a0:32 = mem32[t0 + pstate.CompositorState.grab_slot]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[t0 + pstate.CompositorState.grab_slot]
                 if a0 <s 0 then
                     goto .done
                 end
@@ -1444,12 +1324,7 @@ region text, align=16
 
                 // Compute logical pointer delta from grab start
                 addr @t0, pstate.comp
-                a0:32 = mem32[t0 + pstate.CompositorState.grab_start_px_x]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[t0 + pstate.CompositorState.grab_start_px_x]
                 a2 := pxx
                 a2 -= a0
                 a0 := a2
@@ -1458,12 +1333,7 @@ region text, align=16
                 dlt_x := r0
 
                 addr @t0, pstate.comp
-                a0:32 = mem32[t0 + pstate.CompositorState.grab_start_px_y]
-                if_arch x86
-                    movsxd @a0, @a0:32
-                elseif_arch aarch64
-                    sxtw @a0, @a0:32
-                end
+                a0 = smem32[t0 + pstate.CompositorState.grab_start_px_y]
                 a2 := pxy
                 a2 -= a0
                 a0 := a2
@@ -1525,15 +1395,8 @@ region text, align=16
 
                     // Smooth free drag move while dragging (preview ghost renders behind window!)
                     a0:32 = mem32[a2 + pstate.CompositorState.work_y]
-                    t0:32 = mem32[a2 + pstate.CompositorState.grab_orig_x]
-                    t1:32 = mem32[a2 + pstate.CompositorState.grab_orig_y]
-                    if_arch x86
-                        movsxd @t0, @t0:32
-                        movsxd @t1, @t1:32
-                    elseif_arch aarch64
-                        sxtw @t0, @t0:32
-                        sxtw @t1, @t1:32
-                    end
+                    t0 = smem32[a2 + pstate.CompositorState.grab_orig_x]
+                    t1 = smem32[a2 + pstate.CompositorState.grab_orig_y]
                     t0 += dlt_x
                     t1 += dlt_y
                     if t1 <s a0 then
@@ -1554,15 +1417,8 @@ region text, align=16
                 else
                     // GRAB_RESIZE: 8-edge anchored resize (opposite edge stays strictly pinned!)
                     addr @a2, pstate.comp
-                    a0:32 = mem32[a2 + pstate.CompositorState.grab_orig_x]
-                    a1:32 = mem32[a2 + pstate.CompositorState.grab_orig_w]
-                    if_arch x86
-                        movsxd @a0, @a0:32
-                        movsxd @a1, @a1:32
-                    elseif_arch aarch64
-                        sxtw @a0, @a0:32
-                        sxtw @a1, @a1:32
-                    end
+                    a0 = smem32[a2 + pstate.CompositorState.grab_orig_x]
+                    a1 = smem32[a2 + pstate.CompositorState.grab_orig_w]
                     a3:32 = mem32[slotp + pstate.SurfaceSlot.min_width]
                     if a3 <s 64 then
                         a3 = 64
@@ -1594,15 +1450,8 @@ region text, align=16
                     mem64[stack + frame.nx] = a0
                     mem64[stack + frame.nw] = a1
 
-                    a0:32 = mem32[a2 + pstate.CompositorState.grab_orig_y]
-                    a1:32 = mem32[a2 + pstate.CompositorState.grab_orig_h]
-                    if_arch x86
-                        movsxd @a0, @a0:32
-                        movsxd @a1, @a1:32
-                    elseif_arch aarch64
-                        sxtw @a0, @a0:32
-                        sxtw @a1, @a1:32
-                    end
+                    a0 = smem32[a2 + pstate.CompositorState.grab_orig_y]
+                    a1 = smem32[a2 + pstate.CompositorState.grab_orig_h]
                     a3:32 = mem32[slotp + pstate.SurfaceSlot.min_height]
                     if a3 <s 48 then
                         a3 = 48
@@ -1689,13 +1538,8 @@ region text, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
             frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(sc_q: u64, ws_cw: u64, ws_ch: u64, ws_gap: u64, ws_addw: u64, gx: u64, gy: u64), align 16
-                if_arch x86
-                    movsxd @pxx, @a0:32
-                    movsxd @pxy, @a1:32
-                elseif_arch aarch64
-                    sxtw @pxx, @a0:32
-                    sxtw @pxy, @a1:32
-                end
+                pxx = sext32(a0)
+                pxy = sext32(a1)
 
                 // 1. Check Gala miniature workspace cards (108x68 pt) + `+` Add Workspace card (up to 4)
                 addr @t0, pstate.comp
@@ -1978,15 +1822,8 @@ region text, align=16
 
                     elseif a0 == devt.IN_POINTER_MOVE then
                         addr @t0, pstate.comp
-                        a1:32 = mem32[t0 + pstate.CompositorState.pointer_px_x]
-                        a2:32 = mem32[t0 + pstate.CompositorState.pointer_px_y]
-                        if_arch x86
-                            movsxd @a1, @a1:32
-                            movsxd @a2, @a2:32
-                        elseif_arch aarch64
-                            sxtw @a1, @a1:32
-                            sxtw @a2, @a2:32
-                        end
+                        a1 = smem32[t0 + pstate.CompositorState.pointer_px_x]
+                        a2 = smem32[t0 + pstate.CompositorState.pointer_px_y]
                         mem64[stack + frame.pxx] = a1
                         mem64[stack + frame.pxy] = a2
 
@@ -2022,15 +1859,8 @@ region text, align=16
                         end
 
                         // Apply relative deltas (a = dx, b = dy)
-                        a0:32 = mem32[evp + devt.InputEvent.a]
-                        a1:32 = mem32[evp + devt.InputEvent.b]
-                        if_arch x86
-                            movsxd @a0, @a0:32
-                            movsxd @a1, @a1:32
-                        elseif_arch aarch64
-                            sxtw @a0, @a0:32
-                            sxtw @a1, @a1:32
-                        end
+                        a0 = smem32[evp + devt.InputEvent.a]
+                        a1 = smem32[evp + devt.InputEvent.b]
                         t0 = mem64[stack + frame.pxx]
                         t0 += a0
                         t1 = mem64[stack + frame.pxy]
@@ -2246,12 +2076,7 @@ region text, align=16
                                     a0 += 1
                                 end
                                 addr @t0, pstate.comp
-                                a0:32 = mem32[t0 + pstate.CompositorState.hover_slot]
-                                if_arch x86
-                                    movsxd @a0, @a0:32
-                                elseif_arch aarch64
-                                    sxtw @a0, @a0:32
-                                end
+                                a0 = smem32[t0 + pstate.CompositorState.hover_slot]
                                 if a0 ~= hit_s then
                                     mem32[t0 + pstate.CompositorState.hover_slot] = hit_s:32
                                     invoke pstate.mark_full_repaint
@@ -2273,12 +2098,7 @@ region text, align=16
                                 hit_s := r0
 
                                 addr @t0, pstate.comp
-                                a0:32 = mem32[t0 + pstate.CompositorState.hover_slot]
-                                if_arch x86
-                                    movsxd @a0, @a0:32
-                                elseif_arch aarch64
-                                    sxtw @a0, @a0:32
-                                end
+                                a0 = smem32[t0 + pstate.CompositorState.hover_slot]
                                 if a0 ~= hit_s then
                                     if a0 >=s 0 then
                                         if a0 <s pstate.MAX_SURFACES then
@@ -2369,26 +2189,8 @@ region text, align=16
 
                                 if hit_s <s 0 then
                                     // Dismiss any focused FLAG_KEY_GRAB panel (Wingull popover / Pelipper context menu) on desktop click
-                                    a0:32 = mem32[t0 + pstate.CompositorState.focused_slot]
-                                    if_arch x86
-                                        movsxd @a0, @a0:32
-                                    elseif_arch aarch64
-                                        sxtw @a0, @a0:32
-                                    end
-                                    if a0 >=s 0 then
-                                        if a0 <s pstate.MAX_SURFACES then
-                                            invoke pstate.slot_ptr
-                                            t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
-                                            if t1:32 == proto.ROLE_PANEL then
-                                                t1:32 = mem32[r0 + pstate.SurfaceSlot.surface_flags]
-                                                t1 &= proto.FLAG_KEY_GRAB
-                                                if t1 ~= 0 then
-                                                    a0 = pstate.SLOT_NONE
-                                                    invoke set_focus
-                                                end
-                                            end
-                                        end
-                                    end
+                                    a0 = pstate.SLOT_NONE
+                                    invoke dismiss_key_grab_panel
                                     addr @t0, pstate.comp
                                     // Right-click empty desktop wallpaper -> SHELL_DESKTOP_MENU(aux = (x_pt << 16) | y_pt)
                                     a0:32 = mem32[evp + devt.InputEvent.code]
@@ -2450,29 +2252,8 @@ region text, align=16
                                         invoke set_focus
                                     else
                                         // Clicking a non-key-grab panel (e.g. Pelipper) still dismisses another focused FLAG_KEY_GRAB panel!
-                                        addr @t0, pstate.comp
-                                        a0:32 = mem32[t0 + pstate.CompositorState.focused_slot]
-                                        if_arch x86
-                                            movsxd @a0, @a0:32
-                                        elseif_arch aarch64
-                                            sxtw @a0, @a0:32
-                                        end
-                                        if a0 >=s 0 then
-                                            if a0 ~= hit_s then
-                                                if a0 <s pstate.MAX_SURFACES then
-                                                    invoke pstate.slot_ptr
-                                                    t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
-                                                    if t1:32 == proto.ROLE_PANEL then
-                                                        t1:32 = mem32[r0 + pstate.SurfaceSlot.surface_flags]
-                                                        t1 &= proto.FLAG_KEY_GRAB
-                                                        if t1 ~= 0 then
-                                                            a0 = pstate.SLOT_NONE
-                                                            invoke set_focus
-                                                        end
-                                                    end
-                                                end
-                                            end
-                                        end
+                                        a0 := hit_s
+                                        invoke dismiss_key_grab_panel
                                     end
 
                                     a0 := slotp
@@ -2604,21 +2385,11 @@ region text, align=16
                                         invoke pstate.log_bytes
                                         addr @a0, str_moved_to
                                         invoke pstate.log_cstr
-                                        a0:32 = mem32[slotp + pstate.SurfaceSlot.x]
-                                        if_arch x86
-                                            movsxd @a0, @a0:32
-                                        elseif_arch aarch64
-                                            sxtw @a0, @a0:32
-                                        end
+                                        a0 = smem32[slotp + pstate.SurfaceSlot.x]
                                         invoke pstate.log_i64_dec
                                         addr @a0, str_comma
                                         invoke pstate.log_cstr
-                                        a0:32 = mem32[slotp + pstate.SurfaceSlot.y]
-                                        if_arch x86
-                                            movsxd @a0, @a0:32
-                                        elseif_arch aarch64
-                                            sxtw @a0, @a0:32
-                                        end
+                                        a0 = smem32[slotp + pstate.SurfaceSlot.y]
                                         invoke pstate.log_i64_dec
                                         addr @a0, str_nl
                                         invoke pstate.log_cstr
@@ -2652,12 +2423,7 @@ region text, align=16
                                     end
                                 end
                             else
-                                a0:32 = mem32[t0 + pstate.CompositorState.hover_slot]
-                                if_arch x86
-                                    movsxd @a0, @a0:32
-                                elseif_arch aarch64
-                                    sxtw @a0, @a0:32
-                                end
+                                a0 = smem32[t0 + pstate.CompositorState.hover_slot]
                                 if a0 >=s 0 then
                                     if a0 <s pstate.MAX_SURFACES then
                                         invoke pstate.slot_ptr
@@ -2678,12 +2444,7 @@ region text, align=16
 
                     elseif a0 == devt.IN_POINTER_WHEEL then
                         addr @t0, pstate.comp
-                        a0:32 = mem32[t0 + pstate.CompositorState.hover_slot]
-                        if_arch x86
-                            movsxd @a0, @a0:32
-                        elseif_arch aarch64
-                            sxtw @a0, @a0:32
-                        end
+                        a0 = smem32[t0 + pstate.CompositorState.hover_slot]
                         if a0 >=s 0 then
                             if a0 <s pstate.MAX_SURFACES then
                                 invoke pstate.slot_ptr
@@ -2754,12 +2515,7 @@ region text, align=16
                             if t1 ~= 0 then
                                 if a1 == HID_KEY_F4 then
                                     addr @t0, pstate.comp
-                                    a0:32 = mem32[t0 + pstate.CompositorState.focused_slot]
-                                    if_arch x86
-                                        movsxd @a0, @a0:32
-                                    elseif_arch aarch64
-                                        sxtw @a0, @a0:32
-                                    end
+                                    a0 = smem32[t0 + pstate.CompositorState.focused_slot]
                                     if a0 >=s 0 then
                                         if a0 <s pstate.MAX_SURFACES then
                                             invoke pstate.slot_ptr
@@ -2800,12 +2556,7 @@ region text, align=16
                                 elseif a1 == HID_KEY_UP then
                                     // Super+Up: toggle maximize on focused window
                                     addr @t0, pstate.comp
-                                    a0:32 = mem32[t0 + pstate.CompositorState.focused_slot]
-                                    if_arch x86
-                                        movsxd @a0, @a0:32
-                                    elseif_arch aarch64
-                                        sxtw @a0, @a0:32
-                                    end
+                                    a0 = smem32[t0 + pstate.CompositorState.focused_slot]
                                     if a0 >=s 0 then
                                         if a0 <s pstate.MAX_SURFACES then
                                             hit_s := a0
@@ -2822,12 +2573,7 @@ region text, align=16
                                 elseif a1 == HID_KEY_DOWN then
                                     // Super+Down: restore if maximized/tiled, else minimize
                                     addr @t0, pstate.comp
-                                    a0:32 = mem32[t0 + pstate.CompositorState.focused_slot]
-                                    if_arch x86
-                                        movsxd @a0, @a0:32
-                                    elseif_arch aarch64
-                                        sxtw @a0, @a0:32
-                                    end
+                                    a0 = smem32[t0 + pstate.CompositorState.focused_slot]
                                     if a0 >=s 0 then
                                         if a0 <s pstate.MAX_SURFACES then
                                             hit_s := a0
@@ -2891,12 +2637,7 @@ region text, align=16
                         a0:32 = mem32[t0 + pstate.CompositorState.alttab_active]
                         t1 |= a0
                         if t1:32 == 0 then
-                            a0:32 = mem32[t0 + pstate.CompositorState.focused_slot]
-                            if_arch x86
-                                movsxd @a0, @a0:32
-                            elseif_arch aarch64
-                                sxtw @a0, @a0:32
-                            end
+                            a0 = smem32[t0 + pstate.CompositorState.focused_slot]
                             if a0 >=s 0 then
                                 if a0 <s pstate.MAX_SURFACES then
                                     invoke pstate.slot_ptr

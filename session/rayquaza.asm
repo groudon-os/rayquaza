@@ -30,6 +30,7 @@ import "l0/ipc_types.asm" as ipc
 import "l0/dev_types.asm" as devt
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
+import "std/mem.asm" as mem
 import "std/abi/gex.asm" as gex_abi
 import "std/toml.asm" as toml
 import "user/lib/system_calls.asm" as usys
@@ -38,11 +39,259 @@ import "user/lib/gfx/color.asm" as color
 import "user/lib/rayquaza/protocol.asm" as proto
 import "user/rayquaza/session/session_core.asm" as core
 
-if_arch x86
-    bits 64
+export _start
+
+// ============================================================================
+// Machine-Checked Contracts
+// ============================================================================
+
+contract log_bytes
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
 end
 
-export _start
+contract log_cstr
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract close_if_nonzero
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract unmap_and_close
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 192
+    stack_net 0
+end
+
+contract scale_quota
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 0
+    stack_net 0
+end
+
+contract create_bounded_job
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract send_chan_msg
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract recv_chan_msg
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract register_porygon_client
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 192
+    stack_net 0
+end
+
+contract create_vmo_from_bytes
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract load_vmo_from_grd
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 384
+    stack_net 0
+end
+
+contract load_gfs_file_vmo
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 192
+    stack_net 0
+end
+
+contract map_grd1_vmo
+    inputs    abi.arg0
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract send_appearance_to_porygon
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 192
+    stack_net 0
+end
+
+contract send_prefs_to_all
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract discover_and_push_app_catalog
+    inputs    none
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 768
+    stack_net 0
+end
+
+contract load_desktop_toml
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 640
+    stack_net 0
+end
+
+contract gfs_commit_and_wait
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract persist_desktop_toml
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 384
+    stack_net 0
+end
+
+contract fill_grant
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 0
+    stack_net 0
+end
+
+contract spawn_in_job
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract record_app_job
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract alloc_settings_chan
+    inputs    none
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 192
+    stack_net 0
+end
+
+contract spawn_panel_service
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 640
+    stack_net 0
+end
+
+contract launch_bare_gex_from_initrd
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 640
+    stack_net 0
+end
+
+contract launch_app_bundle
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 1024
+    stack_net 0
+end
+
+contract handle_porygon_messages
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract shutdown_session
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract handle_shell_client_channel
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1280
+    stack_net 0
+end
+
+contract probe_optional_handles
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract spawn_porygon
+    inputs    none
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 640
+    stack_net 0
+end
 
 // ============================================================================
 // Pre-Wired Handle Slots & Port Keys
@@ -534,20 +783,11 @@ region text, exec, align=16
                 end
                 dst_va := r0
 
-                // Copy bytes (8-byte chunks + tail)
-                a0 = 0
-                t1 := src_l
-                t1 &= ~7
-                while a0 <u t1 do
-                    t0 = mem64[src_p + a0]
-                    mem64[dst_va + a0] = t0
-                    a0 += 8
-                end
-                while a0 <u src_l do
-                    t0 = mem8[src_p + a0]
-                    mem8[dst_va + a0] = t0
-                    a0 += 1
-                end
+                // Copy bytes into newly mapped VMO
+                a0 := dst_va
+                a1 := src_p
+                a2 := src_l
+                invoke mem.copy
 
                 a0 = sc.SYS_VM_UNMAP
                 movi @a1, HANDLE_SELF_SPACE
@@ -684,8 +924,9 @@ region text, exec, align=16
                 if r1 ~= err.OK then
                     goto .fail
                 end
+                t0 := r0                    // save vmo handle before writing a0 (x0 on aapcs64)
                 a0 := fh
-                fh := r0                    // save vmo handle in fh
+                fh := t0
                 invoke close_if_nonzero
                 r0 := fh
                 r1 := fsz
@@ -958,22 +1199,21 @@ region text, exec, align=16
                     mem8[t0 + 3] = t1
                     t1 = 47                     // '/'
                     mem8[t0 + 4] = t1
-                    t0 += 5
-                    a0 = mem64[stack + frame.nptr]
-                    a1 = mem64[stack + frame.nlen]
-                    if a1 >u 42 then
-                        a1 = 42
+                    a0 := t0
+                    a0 += 5
+                    a1 = mem64[stack + frame.nptr]
+                    a2 = mem64[stack + frame.nlen]
+                    if a2 >u 42 then
+                        a2 = 42
                     end
-                    a2 = 0
-                    while a2 <u a1 do
-                        t1 = mem8[a0 + a2]
-                        mem8[t0 + a2] = t1
-                        a2 += 1
-                    end
+                    t1 := a2
+                    t1 += 5
+                    mem64[stack + frame.plen] = t1
+                    invoke mem.copy
+                    addr @t0, app_scan_path
+                    a1 = mem64[stack + frame.plen]
                     t1 = 0
                     mem8[t0 + a1] = t1
-                    a1 += 5
-                    mem64[stack + frame.plen] = a1
 
                     // Open bundle VMO, map GRD1, find & parse app.toml
                     addr @a0, app_scan_path
@@ -1233,13 +1473,10 @@ region text, exec, align=16
                     end
                     tx := r0
 
+                    addr @a0, txop_buf
+                    a1 = devt.FsTxOp.SIZE
+                    invoke mem.zero
                     addr @t0, txop_buf
-                    a0 = 0
-                    t1 = 0
-                    while a0 <u devt.FsTxOp.SIZE do
-                        mem64[t0 + a0] = t1
-                        a0 += 8
-                    end
                     t1 = devt.FS_TX_OP_CREATE_DIR
                     mem32[t0 + devt.FsTxOp.opcode] = t1:32
                     addr @t1, str_settings_dir
@@ -1258,6 +1495,9 @@ region text, exec, align=16
                         a0 = sc.SYS_FS_TX_ABORT
                         movi @a1, HANDLE_GFS_ROOT
                         a2 := tx
+                        a3 = 0
+                        a4 = 0
+                        a5 = 0
                         invoke usys.u_syscall5
                         goto .done
                     end
@@ -1294,13 +1534,10 @@ region text, exec, align=16
                 end
                 tx := r0
 
+                addr @a0, txop_buf
+                a1 = devt.FsTxOp.SIZE
+                invoke mem.zero
                 addr @t0, txop_buf
-                a0 = 0
-                t1 = 0
-                while a0 <u devt.FsTxOp.SIZE do
-                    mem64[t0 + a0] = t1
-                    a0 += 8
-                end
                 t1 = devt.FS_TX_OP_CREATE_FILE
                 mem32[t0 + devt.FsTxOp.opcode] = t1:32
                 addr @t1, str_desktop_toml
@@ -1322,13 +1559,10 @@ region text, exec, align=16
                     end
                 end
 
+                addr @a0, txop_buf
+                a1 = devt.FsTxOp.SIZE
+                invoke mem.zero
                 addr @t0, txop_buf
-                a0 = 0
-                t1 = 0
-                while a0 <u devt.FsTxOp.SIZE do
-                    mem64[t0 + a0] = t1
-                    a0 += 8
-                end
                 t1 = devt.FS_TX_OP_WRITE_EXTENT
                 mem32[t0 + devt.FsTxOp.opcode] = t1:32
                 addr @t1, str_desktop_toml
@@ -1359,6 +1593,9 @@ region text, exec, align=16
                 a0 = sc.SYS_FS_TX_ABORT
                 a1 := sdir
                 a2 := tx
+                a3 = 0
+                a4 = 0
+                a5 = 0
                 invoke usys.u_syscall5
             .close_dir:
                 a0 := sdir
@@ -1395,13 +1632,10 @@ region text, exec, align=16
                 evmo := a1
                 gcnt := a2
 
+                addr @a0, spawn_desc
+                a1 = st.ProcSpawnDesc.SIZE
+                invoke mem.zero
                 addr @t0, spawn_desc
-                a0 = 0
-                t1 = 0
-                while a0 <u st.ProcSpawnDesc.SIZE do
-                    mem64[t0 + a0] = t1
-                    a0 += 8
-                end
                 addr @t1, grants_buf
                 mem64[t0 + st.ProcSpawnDesc.grants_ptr] = t1
                 mem32[t0 + st.ProcSpawnDesc.grants_len] = gcnt:32
@@ -1730,6 +1964,10 @@ region text, exec, align=16
                 if jh ~= 0 then
                     a0 = sc.SYS_JOB_KILL
                     a1 := jh
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
                     invoke usys.u_syscall5
                     a0 := jh
                     invoke close_if_nonzero
@@ -1871,8 +2109,8 @@ region text, exec, align=16
                     goto .fail
                 end
                 app_w = 0
-                a0 := jh
                 a1 := r0
+                a0 := jh
                 invoke record_app_job
                 a0 := exec_h
                 invoke close_if_nonzero
@@ -1886,6 +2124,10 @@ region text, exec, align=16
                 if jh ~= 0 then
                     a0 = sc.SYS_JOB_KILL
                     a1 := jh
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
                     invoke usys.u_syscall5
                     a0 := jh
                     invoke close_if_nonzero
@@ -2240,8 +2482,8 @@ region text, exec, align=16
                 t0 = 0
                 mem64[stack + frame.opt_ch] = t0
 
-                a0 := jh
                 a1 := r0
+                a0 := jh
                 invoke record_app_job
 
                 t0 = mem64[stack + frame.own_exec]
@@ -2279,6 +2521,10 @@ region text, exec, align=16
                 if jh ~= 0 then
                     a0 = sc.SYS_JOB_KILL
                     a1 := jh
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
                     invoke usys.u_syscall5
                     a0 := jh
                     invoke close_if_nonzero
@@ -2318,7 +2564,8 @@ region text, exec, align=16
                 end
                 addr @t0, rx_msg_buf
                 a0 = mem16[t0 + proto.Header.kind]
-                if a0 == proto.SHELL_WINDOW_LIST then
+                match a0
+                when proto.SHELL_WINDOW_LIST then
                     addr @t0, sst
                     a0 = mem64[t0 + SessionState.wingull_ctl]
                     if a0 ~= 0 then
@@ -2347,7 +2594,7 @@ region text, exec, align=16
                         end
                         i += 1
                     end
-                elseif a0 == proto.SHELL_DESKTOP_MENU then
+                when proto.SHELL_DESKTOP_MENU, proto.SHELL_NOTIFY then
                     addr @t0, sst
                     a0 = mem64[t0 + SessionState.wingull_ctl]
                     if a0 ~= 0 then
@@ -2356,16 +2603,7 @@ region text, exec, align=16
                         a3 = 0
                         invoke send_chan_msg
                     end
-                elseif a0 == proto.SHELL_NOTIFY then
-                    addr @t0, sst
-                    a0 = mem64[t0 + SessionState.wingull_ctl]
-                    if a0 ~= 0 then
-                        addr @a1, rx_msg_buf
-                        a2 := blen
-                        a3 = 0
-                        invoke send_chan_msg
-                    end
-                elseif a0 == proto.SHELL_DOCK_SHORTCUT then
+                when proto.SHELL_DOCK_SHORTCUT then
                     addr @t0, sst
                     a0 = mem64[t0 + SessionState.pelipper_ctl]
                     if a0 ~= 0 then
@@ -2423,18 +2661,30 @@ region text, exec, align=16
                 a1 = mem64[t0 + SessionState.wingull_job]
                 if a1 ~= 0 then
                     a0 = sc.SYS_JOB_KILL
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
                     invoke usys.u_syscall5
                 end
                 addr @t0, sst
                 a1 = mem64[t0 + SessionState.pelipper_job]
                 if a1 ~= 0 then
                     a0 = sc.SYS_JOB_KILL
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
                     invoke usys.u_syscall5
                 end
                 addr @t0, sst
                 a1 = mem64[t0 + SessionState.porygon_job]
                 if a1 ~= 0 then
                     a0 = sc.SYS_JOB_KILL
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
                     invoke usys.u_syscall5
                 end
 
@@ -2503,7 +2753,8 @@ region text, exec, align=16
                 addr @t0, rx_msg_buf
                 kind = mem16[t0 + proto.Header.kind]
 
-                if kind == proto.SHELL_LAUNCH_APP then
+                match kind
+                when proto.SHELL_LAUNCH_APP then
                     if blen >=u proto.LaunchRequest.SIZE then
                         a0 := t0
                         a0 += proto.LaunchRequest.path
@@ -2511,11 +2762,11 @@ region text, exec, align=16
                         invoke launch_app_bundle
                     end
 
-                elseif kind == proto.SHELL_POWER_OFF then
+                when proto.SHELL_POWER_OFF then
                     invoke shutdown_session
                     goto .drop_h
 
-                elseif kind == proto.SHELL_SET_APPEARANCE then
+                when proto.SHELL_SET_APPEARANCE then
                     if blen >=u proto.AppearanceRequest.SIZE then
                         addr @a0, desktop_cfg
                         addr @a1, rx_msg_buf
@@ -2530,7 +2781,7 @@ region text, exec, align=16
                         invoke persist_desktop_toml
                     end
 
-                elseif kind == proto.SHELL_SET_PREFS then
+                when proto.SHELL_SET_PREFS then
                     if blen >=u proto.PrefsRequest.SIZE then
                         addr @a0, desktop_cfg
                         addr @a1, rx_msg_buf
@@ -2540,7 +2791,7 @@ region text, exec, align=16
                         invoke persist_desktop_toml
                     end
 
-                elseif kind == proto.SHELL_NOTIFY then
+                when proto.SHELL_NOTIFY then
                     if blen >=u proto.NotifyMessage.SIZE then
                         addr @t0, sst
                         a0 = mem64[t0 + SessionState.wingull_ctl]
@@ -2552,7 +2803,7 @@ region text, exec, align=16
                         end
                     end
 
-                elseif kind == proto.SHELL_SET_WALLPAPER then
+                when proto.SHELL_SET_WALLPAPER then
                     // Forward wallpaper update + RO PNG VmObj handle to Porygon
                     addr @t0, sst
                     a0 = mem64[t0 + SessionState.porygon_ctl]
@@ -2564,16 +2815,7 @@ region text, exec, align=16
                         rxh = 0             // handle moved to Porygon!
                     end
 
-                elseif kind == proto.SHELL_ACTIVATE_WINDOW then
-                    goto .fwd_porygon
-                elseif kind == proto.SHELL_MINIMIZE_WINDOW then
-                    goto .fwd_porygon
-                elseif kind == proto.SHELL_CLOSE_WINDOW then
-                    goto .fwd_porygon
-                elseif kind == proto.SHELL_SWITCH_WORKSPACE then
-                    goto .fwd_porygon
-                elseif kind == proto.SHELL_TOGGLE_OVERVIEW then
-                .fwd_porygon:
+                when proto.SHELL_ACTIVATE_WINDOW, proto.SHELL_MINIMIZE_WINDOW, proto.SHELL_CLOSE_WINDOW, proto.SHELL_SWITCH_WORKSPACE, proto.SHELL_TOGGLE_OVERVIEW then
                     addr @t0, sst
                     a0 = mem64[t0 + SessionState.porygon_ctl]
                     addr @a1, rx_msg_buf
@@ -2855,6 +3097,10 @@ region text, exec, align=16
                 if jh ~= 0 then
                     a0 = sc.SYS_JOB_KILL
                     a1 := jh
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
                     invoke usys.u_syscall5
                     a0 := jh
                     invoke close_if_nonzero
@@ -3142,6 +3388,7 @@ region text, exec, align=16
             invoke usys.u_syscall5
         end
 
+    emit mem.text
     emit usys.text
     emit toml.text
     emit math.text

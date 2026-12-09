@@ -11,10 +11,6 @@ import "user/lib/system_calls.asm" as usys
 import "user/lib/gfx/math.asm" as math
 import "user/rayquaza/porygon/state.asm" as pstate
 
-if_arch x86
-    bits 64
-end
-
 // ============================================================================
 // Constants & Animation Track Layout
 // ============================================================================
@@ -64,54 +60,28 @@ contract cancel_slot
     stack_net 0
 end
 
-if_arch x86
-    contract arm_timer_if_needed
-        inputs    none
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 96
-        stack_net 0
-    end
+contract arm_timer_if_needed
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 96
+    stack_net 0
+end
 
-    contract start
-        inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 224
-        stack_net 0
-    end
+contract start
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 224
+    stack_net 0
+end
 
-    contract tick
-        inputs    none
-        outputs   none
-        clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-        stack_max 224
-        stack_net 0
-    end
-elseif_arch aarch64
-    contract arm_timer_if_needed
-        inputs    none
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 96
-        stack_net 0
-    end
-
-    contract start
-        inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 224
-        stack_net 0
-    end
-
-    contract tick
-        inputs    none
-        outputs   none
-        clobbers  x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, flags
-        stack_max 224
-        stack_net 0
-    end
+contract tick
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 224
+    stack_net 0
 end
 
 // ============================================================================
@@ -160,22 +130,13 @@ region text, align=16
         do
             let want @ abi.arg0, i @ abi.arg1, tr @ abi.arg2
             let t0 @ abi.t0, t1 @ abi.t1
-            if_arch x86
-                movsxd @want, @want:32
-            elseif_arch aarch64
-                sxtw @want, @want:32
-            end
+            want = sext32(want)
             addr @tr, tracks
             i = 0
             while i <u MAX_TRACKS do
                 t0:32 = mem32[tr + AnimTrack.active]
                 if t0:32 ~= 0 then
-                    t1:32 = mem32[tr + AnimTrack.target_slot]
-                    if_arch x86
-                        movsxd @t1, @t1:32
-                    elseif_arch aarch64
-                        sxtw @t1, @t1:32
-                    end
+                    t1 = smem32[tr + AnimTrack.target_slot]
                     if t1 == want then
                         t0 = 0
                         mem32[tr + AnimTrack.active] = t0:32
@@ -233,15 +194,9 @@ region text, align=16
 
             frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, align 16
                 prop:32 := a0:32
-                if_arch x86
-                    movsxd @tslot, @a1:32
-                    movsxd @sval, @a2:32
-                    movsxd @eval, @a3:32
-                elseif_arch aarch64
-                    sxtw @tslot, @a1:32
-                    sxtw @sval, @a2:32
-                    sxtw @eval, @a3:32
-                end
+                tslot = sext32(a1)
+                sval = sext32(a2)
+                eval = sext32(a3)
                 dur := a4
                 if dur == 0 then
                     movi @dur, ANIM_WIN_OPEN_NS
@@ -257,12 +212,7 @@ region text, align=16
                     if t0:32 ~= 0 then
                         t0:32 = mem32[a1 + AnimTrack.prop]
                         if t0:32 == prop:32 then
-                            t1:32 = mem32[a1 + AnimTrack.target_slot]
-                            if_arch x86
-                                movsxd @t1, @t1:32
-                            elseif_arch aarch64
-                                sxtw @t1, @t1:32
-                            end
+                            t1 = smem32[a1 + AnimTrack.target_slot]
                             if t1 == tslot then
                                 chosen := a1
                                 break
@@ -357,12 +307,7 @@ region text, align=16
 
                         if a0 >=u t1 then
                             // Track completed: snap to exact end_val and deactivate!
-                            cval:32 = mem32[tr + AnimTrack.end_val]
-                            if_arch x86
-                                movsxd @cval, @cval:32
-                            elseif_arch aarch64
-                                sxtw @cval, @cval:32
-                            end
+                            cval = smem32[tr + AnimTrack.end_val]
                             mem32[tr + AnimTrack.cur_val] = cval:32
                             t0 = 0
                             mem32[tr + AnimTrack.active] = t0:32
@@ -374,15 +319,8 @@ region text, align=16
                             a0 := r0
                             invoke ease_out_cubic_q16
                             // cval = start_val + ((end_val - start_val) * ease_q16) >>> 16
-                            t0:32 = mem32[tr + AnimTrack.start_val]
-                            t1:32 = mem32[tr + AnimTrack.end_val]
-                            if_arch x86
-                                movsxd @t0, @t0:32
-                                movsxd @t1, @t1:32
-                            elseif_arch aarch64
-                                sxtw @t0, @t0:32
-                                sxtw @t1, @t1:32
-                            end
+                            t0 = smem32[tr + AnimTrack.start_val]
+                            t1 = smem32[tr + AnimTrack.end_val]
                             t1 -= t0
                             t1 *= r0
                             t1 >>>= 16
@@ -399,12 +337,7 @@ region text, align=16
                         elseif prop == PROP_OVERVIEW then
                             mem32[t0 + pstate.CompositorState.overview_anim_q16] = cval:32
                         elseif prop == PROP_WIN_OPEN then
-                            a0:32 = mem32[tr + AnimTrack.target_slot]
-                            if_arch x86
-                                movsxd @a0, @a0:32
-                            elseif_arch aarch64
-                                sxtw @a0, @a0:32
-                            end
+                            a0 = smem32[tr + AnimTrack.target_slot]
                             if a0 >=s 0 then
                                 if a0 <s pstate.MAX_SURFACES then
                                     invoke pstate.slot_ptr

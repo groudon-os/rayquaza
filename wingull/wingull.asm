@@ -13,6 +13,7 @@ import "l0/mm_types.asm" as mm
 import "l0/ipc_types.asm" as ipc
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
+import "std/mem.asm" as mem
 import "std/enc/codec.asm" as codec
 import "std/compress/deflate.asm" as deflate
 import "std/gfx/png.asm" as png
@@ -28,11 +29,91 @@ import "user/lib/rayquaza/protocol.asm" as proto
 import "user/lib/rayquaza/client.asm" as window
 import "user/rayquaza/wingull/wingull_core.asm" as core
 
-if_arch x86
-    bits 64
+export _start
+
+// ============================================================================
+// Machine-Checked Contracts
+// ============================================================================
+
+contract free_vmo
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
 end
 
-export _start
+contract map_ro_pack
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract send_panel_open
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 512
+    stack_net 0
+end
+
+contract ensure_pool_size
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 384
+    stack_net 0
+end
+
+contract send_shell_msg
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract dispatch_action
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 640
+    stack_net 0
+end
+
+contract paint_and_present
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 4096
+    stack_net 0
+end
+
+contract arm_clock_timer
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract drain_window_events
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1024
+    stack_net 0
+end
+
+contract drain_shell_events
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1024
+    stack_net 0
+end
 
 HANDLE_SHELL_CTL = (1 << 16) | 7
 
@@ -258,14 +339,11 @@ region text, exec, align=16
                 kgrab:32 := a1:32
 
                 // Zero OpenRequest (160 B)
-                addr @t0, open_req
-                a0 = 0
-                t1 = 0
-                while a0 <u proto.OpenRequest.SIZE do
-                    mem64[t0 + a0] = t1
-                    a0 += 8
-                end
+                addr @a0, open_req
+                a1 = proto.OpenRequest.SIZE
+                invoke mem.zero
 
+                addr @t0, open_req
                 t1 = proto.ROLE_PANEL
                 mem32[t0 + proto.OpenRequest.role] = t1:32
                 t1 = proto.ANCHOR_TOP
@@ -295,28 +373,21 @@ region text, exec, align=16
                 // Copy "Wingull" (7 bytes)
                 t1 = 7
                 mem32[t0 + proto.OpenRequest.title_len] = t1:32
+                a0 := t0
+                a0 += proto.OpenRequest.title
                 addr @a1, str_title
-                a2 := t0
-                a2 += proto.OpenRequest.title
-                a0 = 0
-                while a0 <u 7 do
-                    t1 = mem8[a1 + a0]
-                    mem8[a2 + a0] = t1
-                    a0 += 1
-                end
+                a2 = 7
+                invoke mem.copy
 
                 // Copy "groudon.wingull" (15 bytes)
+                addr @t0, open_req
                 t1 = 15
                 mem32[t0 + proto.OpenRequest.app_id_len] = t1:32
+                a0 := t0
+                a0 += proto.OpenRequest.app_id
                 addr @a1, str_app_id
-                a2 := t0
-                a2 += proto.OpenRequest.app_id
-                a0 = 0
-                while a0 <u 15 do
-                    t1 = mem8[a1 + a0]
-                    mem8[a2 + a0] = t1
-                    a0 += 1
-                end
+                a2 = 15
+                invoke mem.copy
 
                 movi @a0, proto.HANDLE_WINDOW
                 addr @a1, open_req
@@ -521,28 +592,22 @@ region text, exec, align=16
             frame save abi.lr, abi.s0, abi.s1, align 16
                 ap := a0
                 kind:32 = mem32[ap + core.Action.kind]
-                if kind == core.ACTION_NONE then
-                    goto .done
-                end
-
-                if kind == core.ACTION_RESIZE_PANEL then
+                match kind
+                when core.ACTION_RESIZE_PANEL then
                     a0:32 = mem32[ap + core.Action.panel_h]
                     a1:32 = mem32[ap + core.Action.key_grab]
                     invoke send_panel_open
 
-                elseif kind == core.ACTION_LAUNCH_APP then
+                when core.ACTION_LAUNCH_APP then
                     // Collapse launcher dropdown & forward SHELL_LAUNCH_APP to rayquaza.gex
                     a0 = core.BAR_HEIGHT_PT
                     a1 = 0
                     invoke send_panel_open
 
+                    addr @a0, tx_buf
+                    a1 = proto.LaunchRequest.SIZE
+                    invoke mem.zero
                     addr @t0, tx_buf
-                    a0 = 0
-                    t1 = 0
-                    while a0 <u proto.LaunchRequest.SIZE do
-                        mem64[t0 + a0] = t1
-                        a0 += 8
-                    end
                     t1 = proto.SHELL_LAUNCH_APP
                     mem16[t0 + proto.Header.kind] = t1
                     t1 = proto.LaunchRequest.SIZE
@@ -552,21 +617,16 @@ region text, exec, align=16
                         a2 = 63
                     end
                     mem32[t0 + proto.LaunchRequest.path_len] = a2:32
-                    a0 = 0
-                    while a0 <u a2 do
-                        a3 := ap
-                        a3 += core.Action.path
-                        t1 = mem8[a3 + a0]
-                        a3 := t0
-                        a3 += proto.LaunchRequest.path
-                        mem8[a3 + a0] = t1
-                        a0 += 1
-                    end
+                    a0 := t0
+                    a0 += proto.LaunchRequest.path
+                    a1 := ap
+                    a1 += core.Action.path
+                    invoke mem.copy
                     addr @a0, tx_buf
                     a1 = proto.LaunchRequest.SIZE
                     invoke send_shell_msg
 
-                elseif kind == core.ACTION_SET_APPEARANCE then
+                when core.ACTION_SET_APPEARANCE then
                     addr @t0, tx_buf
                     t1 = proto.SHELL_SET_APPEARANCE
                     mem16[t0 + proto.Header.kind] = t1
@@ -587,7 +647,7 @@ region text, exec, align=16
                     a1 = proto.AppearanceRequest.SIZE
                     invoke send_shell_msg
 
-                elseif kind == core.ACTION_TOGGLE_OVERVIEW then
+                when core.ACTION_TOGGLE_OVERVIEW then
                     a0 = core.BAR_HEIGHT_PT
                     a1 = 0
                     invoke send_panel_open
@@ -601,7 +661,7 @@ region text, exec, align=16
                         invoke window.send_header
                     end
 
-                elseif kind == core.ACTION_SET_PREFS then
+                when core.ACTION_SET_PREFS then
                     addr @t0, tx_buf
                     t1 = proto.SHELL_SET_PREFS
                     mem16[t0 + proto.Header.kind] = t1
@@ -626,7 +686,7 @@ region text, exec, align=16
                     a1 = proto.PrefsRequest.SIZE
                     invoke send_shell_msg
 
-                elseif kind == core.ACTION_POWER_OFF then
+                when core.ACTION_POWER_OFF then
                     addr @t0, hst
                     t0:32 = mem32[t0 + HostState.has_shell]
                     if t0:32 ~= 0 then
@@ -637,7 +697,6 @@ region text, exec, align=16
                         invoke window.send_header
                     end
                 end
-            .done:
             end
             ret
         end
@@ -804,7 +863,8 @@ region text, exec, align=16
                 addr @t0, rx_buf
                 kind = mem16[t0 + proto.Header.kind]
 
-                if kind == proto.EVENT_CONFIGURED then
+                match kind
+                when proto.EVENT_CONFIGURED then
                     if blen >=u proto.ConfigureEvent.SIZE then
                         a1:32 = mem32[t0 + proto.Header.serial]
                         addr @t1, hst
@@ -830,7 +890,7 @@ region text, exec, align=16
                         mem32[t0 + HostState.wait_configure] = t1:32
                     end
 
-                elseif kind == proto.EVENT_POINTER then
+                when proto.EVENT_POINTER then
                     if blen >=u proto.PointerEvent.SIZE then
                         addr @a0, pstate
                         a1:32 = mem32[t0 + proto.PointerEvent.kind]
@@ -849,7 +909,7 @@ region text, exec, align=16
                         end
                     end
 
-                elseif kind == proto.EVENT_FOCUS then
+                when proto.EVENT_FOCUS then
                     a1:32 = mem32[t0 + proto.Header.aux]
                     if a1:32 == 0 then
                         addr @a0, pstate
@@ -861,7 +921,7 @@ region text, exec, align=16
                         end
                     end
 
-                elseif kind == proto.EVENT_KEY then
+                when proto.EVENT_KEY then
                     if blen >=u proto.KeyEvent.SIZE then
                         addr @a0, pstate
                         a1:32 = mem32[t0 + proto.KeyEvent.hid_code]
@@ -876,7 +936,7 @@ region text, exec, align=16
                         end
                     end
 
-                elseif kind == proto.EVENT_BUFFER_RELEASED then
+                when proto.EVENT_BUFFER_RELEASED then
                     addr @t0, hst
                     a0 = mem64[t0 + HostState.old_vmo_h]
                     if a0 ~= 0 then
@@ -889,7 +949,7 @@ region text, exec, align=16
                         invoke free_vmo
                     end
 
-                elseif kind == proto.EVENT_CLOSE_REQUESTED then
+                when proto.EVENT_CLOSE_REQUESTED then
                     addr @t0, hst
                     t1 = 1
                     mem32[t0 + HostState.should_exit] = t1:32
@@ -937,27 +997,28 @@ region text, exec, align=16
                 end
                 addr @t0, rx_buf
                 kind = mem16[t0 + proto.Header.kind]
-                if kind == proto.SHELL_WINDOW_LIST then
+                match kind
+                when proto.SHELL_WINDOW_LIST then
                     if blen >=u proto.WindowListHeader.SIZE then
                         addr @a0, pstate
                         addr @a1, rx_buf
                         invoke core.on_window_list
                     end
-                elseif kind == proto.SHELL_APP_CATALOG then
+                when proto.SHELL_APP_CATALOG then
                     if blen >=u proto.AppCatalogHeader.SIZE then
                         addr @a0, pstate
                         addr @a1, rx_buf
                         a2 := blen
                         invoke core.on_app_catalog
                     end
-                elseif kind == proto.SHELL_SET_PREFS then
+                when proto.SHELL_SET_PREFS then
                     if blen >=u proto.PrefsRequest.SIZE then
                         addr @a0, pstate
                         addr @a1, rx_buf
                         a2 := blen
                         invoke core.on_prefs
                     end
-                elseif kind == proto.SHELL_NOTIFY then
+                when proto.SHELL_NOTIFY then
                     if blen >=u proto.NotifyMessage.SIZE then
                         invoke usys.u_clock_monotonic
                         a3 := r0
@@ -971,7 +1032,7 @@ region text, exec, align=16
                             invoke dispatch_action
                         end
                     end
-                elseif kind == proto.SHELL_DESKTOP_MENU then
+                when proto.SHELL_DESKTOP_MENU then
                     a1:32 = mem32[t0 + proto.Header.aux]
                     a2 := a1
                     a2 &= 0xFFFF
@@ -1159,6 +1220,7 @@ region text, exec, align=16
             invoke usys.u_syscall5
         end
 
+    emit mem.text
     emit usys.text
     emit codec.text
     emit deflate.text
