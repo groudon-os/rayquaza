@@ -2965,7 +2965,8 @@ region text, exec, align=16
             addr @t0, sst
             mem64[t0 + SessionState.fonts_vmo] = r0
 
-            // 6. Prepare shared immutable RO VmObj for icons.gvp (GFS /icons.gvp -> rayquaza.grd core_icons.gvp -> initrd)
+            // 6. Prepare shared immutable RO VmObj for icons.gvp:
+            //    GFS /icons.gvp -> rayquaza.grd icons.gvp -> rayquaza.grd core_icons.gvp -> initrd icons.gvp -> initrd core_icons.gvp
             addr @a0, str_icons_gvp
             a1 = 9
             invoke load_gfs_file_vmo
@@ -2973,7 +2974,23 @@ region text, exec, align=16
                 addr @t0, sst
                 a0 = mem64[t0 + SessionState.assets_va]
                 a1 = mem64[t0 + SessionState.assets_bytes]
+                addr @a2, str_icons_gvp
+                a3 = 0
+                invoke load_vmo_from_grd
+            end
+            if r0 == 0 then
+                addr @t0, sst
+                a0 = mem64[t0 + SessionState.assets_va]
+                a1 = mem64[t0 + SessionState.assets_bytes]
                 addr @a2, str_core_icons
+                a3 = 0
+                invoke load_vmo_from_grd
+            end
+            if r0 == 0 then
+                addr @t0, sst
+                a0 = mem64[t0 + SessionState.initrd_va]
+                a1 = mem64[t0 + SessionState.initrd_bytes]
+                addr @a2, str_icons_gvp
                 a3 = 0
                 invoke load_vmo_from_grd
             end

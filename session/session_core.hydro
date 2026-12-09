@@ -547,10 +547,12 @@ _math_udiv64:
             out.icon_len = copy_str(&out.icon[0], 40, "applications-development", 24)
         elseif streq_ci(idp, idl, "groudon.calculator", 18) or streq_ci(np, nl, "Calculator", 10) then
             out.icon_len = copy_str(&out.icon[0], 40, "accessories-calculator", 22)
-        elseif streq_ci(idp, idl, "groudon.photos", 14) or streq_ci(np, nl, "Photos", 6) or streq_ci(np, nl, "Image Viewer", 12) then
+        elseif streq_ci(idp, idl, "groudon.monitor", 15) or streq_ci(np, nl, "System Monitor", 14) or streq_ci(np, nl, "Monitor", 7) then
+            out.icon_len = copy_str(&out.icon[0], 40, "utilities-system-monitor", 24)
+        elseif streq_ci(idp, idl, "groudon.viewer", 14) or streq_ci(idp, idl, "groudon.photos", 14) or streq_ci(np, nl, "Photos", 6) or streq_ci(np, nl, "Image Viewer", 12) then
             out.icon_len = copy_str(&out.icon[0], 40, "multimedia-photo-viewer", 23)
         elseif streq_ci(idp, idl, "groudon.onboarding", 18) or streq_ci(np, nl, "Onboarding", 10) or streq_ci(np, nl, "Welcome", 7) then
-            out.icon_len = copy_str(&out.icon[0], 40, "system-software-install", 23)
+            out.icon_len = copy_str(&out.icon[0], 40, "preferences-desktop", 19)
         elseif streq_ci(idp, idl, "groudon.calendar", 16) or streq_ci(np, nl, "Calendar", 8) then
             out.icon_len = copy_str(&out.icon[0], 40, "office-calendar", 15)
         elseif streq_ci(idp, idl, "groudon.browser", 15) or streq_ci(np, nl, "Web", 3) then
@@ -702,7 +704,7 @@ _math_udiv64:
     export function build_fallback_catalog(dst: *u8, cap: u64): u32
         local hdr_sz: u64 = sizeof(proto.AppCatalogHeader) as u64
         local ent_sz: u64 = sizeof(proto.AppCatalogEntry) as u64
-        local total: u64 = hdr_sz + 5 * ent_sz
+        local total: u64 = hdr_sz + 8 * ent_sz
         if cap < total then
             return 0
         end
@@ -712,7 +714,7 @@ _math_udiv64:
         hdr.header.size = total as u32
         hdr.header.serial = 0
         hdr.header.aux = 0
-        hdr.entry_count = 5
+        hdr.entry_count = 8
         hdr._pad = 0
 
         local base: u64 = (dst as u64) + hdr_sz
@@ -721,6 +723,9 @@ _math_udiv64:
         write_static_entry((base + ent_sz * 2) as *proto.AppCatalogEntry, "Settings", "System", "apps/Settings.app", "preferences-system")
         write_static_entry((base + ent_sz * 3) as *proto.AppCatalogEntry, "Code", "Development", "apps/Code.app", "accessories-text-editor")
         write_static_entry((base + ent_sz * 4) as *proto.AppCatalogEntry, "Showcase", "Development", "apps/Showcase.app", "applications-development")
+        write_static_entry((base + ent_sz * 5) as *proto.AppCatalogEntry, "Calculator", "Accessories", "apps/Calculator.app", "accessories-calculator")
+        write_static_entry((base + ent_sz * 6) as *proto.AppCatalogEntry, "System Monitor", "System", "apps/Monitor.app", "utilities-system-monitor")
+        write_static_entry((base + ent_sz * 7) as *proto.AppCatalogEntry, "Image Viewer", "Graphics", "apps/ImageViewer.app", "multimedia-photo-viewer")
         return total as u32
     end
 
