@@ -1,15 +1,18 @@
 // user/rayquaza/wingull/wingull_core.hydro — Wingull 1:1 Pantheon Top Panel Core (Hydro -> Portable .asm)
-// Normative Spec: docs/spec/14-rayquaza-architecture.md §4
+// Normative Spec: docs/spec/14-rayquaza-architecture.md §4, Plan 02 & Plan 03
 // Freestanding, zero syscalls, zero heap, pure integer, dual-arch portable (`sysv_x64` + `aapcs64`).
 //
 // Visual & Interaction Contract:
 //   - 28pt Pantheon Wingpanel: transparent top scrim + drop-shadowed white Inter SemiBold text
 //     and white-tinted symbolic GVEC icons when has_maximized == 0; solid #FF000000 when has_maximized == 1.
-//   - Left: "Applications" -> expands Applications Launcher popover card with live search filter
-//     and 3x2 grid (Terminal, Files, Settings, Code, Showcase, Multitasking).
-//   - Center: Live clock ("Dec 8  HH:MM") driven by monotonic timer (redraws only on minute tick).
-//   - Right: Symbolic GVEC indicators (network-wired, notification, system-shutdown) -> expands
-//     Quick Settings popover card (Dark Style toggle, 8 Aqua Accent swatches, 100%/150%/200% scale, Shut Down).
+//   - Left: "Applications" -> dynamic SHELL_APP_CATALOG Launcher with Grid/Category toggle,
+//     live search, Up/Down/Left/Right + Enter keyboard navigation, and Esc close.
+//   - Center: Live clock ("Dec 8  HH:MM", respects 12h/24h) -> real Gregorian Calendar dropdown
+//     with prev/next month, Today pill, active Aqua day circle, uptime & System Settings link.
+//   - Right: Separate Network, Notifications (Do Not Disturb + SHELL_NOTIFY list + floating toast + Clear All),
+//     and Quick Settings (Dark Style, 8 Aqua Accents, Display Scale, Night Light, Shut Down) dropdowns
+//     with macOS/elementary horizontal hover-scrubbing across all 5 top-bar triggers.
+//   - Desktop Context Menu: triggered by Porygon SHELL_DESKTOP_MENU(x, y).
 
 import "std/gfx/blit.asm" as blit
 import "user/lib/gfx/math.asm" as math
@@ -106,12 +109,20 @@ end
 // ============================================================================
 
 export const BAR_HEIGHT_PT: u32      = 28
-export const LAUNCHER_HEIGHT_PT: u32 = 380
-export const QUICK_HEIGHT_PT: u32    = 284
+export const LAUNCHER_HEIGHT_PT: u32 = 432
+export const CALENDAR_HEIGHT_PT: u32 = 360
+export const NETWORK_HEIGHT_PT: u32  = 224
+export const NOTIF_HEIGHT_PT: u32    = 314
+export const QUICK_HEIGHT_PT: u32    = 288
+export const TOAST_HEIGHT_PT: u32    = 112
 
-export const POPOVER_NONE: u32       = 0
-export const POPOVER_LAUNCHER: u32   = 1
-export const POPOVER_QUICK: u32      = 2
+export const POPOVER_NONE: u32         = 0
+export const POPOVER_LAUNCHER: u32     = 1
+export const POPOVER_CALENDAR: u32     = 2
+export const POPOVER_NETWORK: u32      = 3
+export const POPOVER_NOTIF: u32        = 4
+export const POPOVER_QUICK: u32        = 5
+export const POPOVER_DESKTOP_MENU: u32 = 6
 
 export const ACTION_NONE: u32            = 0
 export const ACTION_LAUNCH_APP: u32      = 1
@@ -119,33 +130,84 @@ export const ACTION_SET_APPEARANCE: u32  = 2
 export const ACTION_TOGGLE_OVERVIEW: u32 = 3
 export const ACTION_POWER_OFF: u32       = 4
 export const ACTION_RESIZE_PANEL: u32    = 5
+export const ACTION_SET_PREFS: u32       = 6
 
 // Interactive hit zones
-const ZONE_NONE: i32          = 0
-const ZONE_BAR_APPS: i32      = 1
-const ZONE_BAR_CLOCK: i32     = 2
-const ZONE_BAR_QUICK: i32     = 3
-const ZONE_APP_BASE: i32      = 10     // 10..15 for the 6 launcher tiles
-const ZONE_QUICK_DARK: i32    = 30
-const ZONE_ACCENT_BASE: i32   = 40     // 40..47 for 8 Aqua accent dots
-const ZONE_SCALE_BASE: i32    = 50     // 50..52 for 100%, 150%, 200%
-const ZONE_QUICK_SHUTDOWN: i32 = 60
+const ZONE_NONE: i32             = 0
+const ZONE_BAR_APPS: i32         = 1
+const ZONE_BAR_CLOCK: i32        = 2
+const ZONE_BAR_NET: i32          = 3
+const ZONE_BAR_NOTIF: i32        = 4
+const ZONE_BAR_QUICK: i32        = 5
+
+const ZONE_VIEW_GRID: i32        = 10
+const ZONE_VIEW_LIST: i32        = 11
+const ZONE_CAT_BASE: i32         = 20    // 20..25 (6 categories)
+const ZONE_PAGE_BASE: i32        = 30    // 30..32 (up to 3 pages)
+const ZONE_APP_BASE: i32         = 100   // 100..123 (up to 24 catalog apps)
+
+const ZONE_CAL_PREV: i32         = 140
+const ZONE_CAL_NEXT: i32         = 141
+const ZONE_CAL_TODAY: i32        = 142
+const ZONE_CAL_SETTINGS: i32     = 143
+const ZONE_CAL_DAY_BASE: i32     = 150   // 150..180 (days 1..31)
+
+const ZONE_NET_TOGGLE: i32       = 190
+const ZONE_NET_SETTINGS: i32     = 191
+
+const ZONE_NOTIF_DND: i32        = 200
+const ZONE_NOTIF_CLEAR: i32      = 201
+const ZONE_TOAST_CARD: i32       = 202
+
+const ZONE_QUICK_DARK: i32       = 210
+const ZONE_ACCENT_BASE: i32      = 220   // 220..227 (8 Aqua accents)
+const ZONE_SCALE_BASE: i32       = 230   // 230..232 (100%, 150%, 200%)
+const ZONE_QUICK_NIGHT: i32      = 235
+const ZONE_QUICK_SHUTDOWN: i32   = 240
+
+const ZONE_DMENU_BASE: i32       = 250   // 250..253 (4 desktop context items)
 
 const LAUNCHER_X: i32         = 8
 const LAUNCHER_Y: i32         = 32
-const LAUNCHER_W: i32         = 440
-const LAUNCHER_H: i32         = 336
+const LAUNCHER_W: i32         = 456
+const LAUNCHER_H: i32         = 392
+
+const CAL_W: i32              = 300
+const CAL_H: i32              = 316
+const CAL_Y: i32              = 32
+
+const NET_W: i32              = 272
+const NET_H: i32              = 180
+const NET_Y: i32              = 32
+
+const NOTIF_W: i32            = 300
+const NOTIF_H: i32            = 270
+const NOTIF_Y: i32            = 32
 
 const QUICK_W: i32            = 268
-const QUICK_H: i32            = 244
+const QUICK_H: i32            = 248
 const QUICK_Y: i32            = 32
 
-const APP_COUNT: u32          = 6
+const TOAST_W: i32            = 300
+const TOAST_H: i32            = 70
+const TOAST_Y: i32            = 34
+const TOAST_DURATION_NS: u64  = 4000000000
+
+const DMENU_W: i32            = 208
+const DMENU_H: i32            = 148
+
+const MAX_CATALOG: u32        = 24
+const MAX_NOTIFS: u32         = 8
 const SEARCH_CAP: u32         = 28
+const CAT_COUNT: u32          = 6
 
 const HID_ENTER: u32          = 0x28
 const HID_ESC: u32            = 0x29
 const HID_BACKSPACE: u32      = 0x2A
+const HID_RIGHT: u32          = 0x4F
+const HID_LEFT: u32           = 0x50
+const HID_DOWN: u32           = 0x51
+const HID_UP: u32             = 0x52
 const HID_LEFT_GUI: u32       = 0xE3
 const HID_RIGHT_GUI: u32      = 0xE7
 
@@ -154,6 +216,29 @@ const KEY_DOWN_BIT: u32       = 1
 // ============================================================================
 // Public Structs
 // ============================================================================
+
+export struct CatalogApp
+    name_len:    u16
+    cat_len:     u16
+    path_len:    u16
+    icon_len:    u16
+    is_overview: u32
+    name:        [32]u8
+    category:    [24]u8
+    path:        [48]u8
+    icon:        [40]u8
+end
+
+export struct NotifItem
+    urgency:   u32
+    title_len: u16
+    body_len:  u16
+    icon_len:  u16
+    _pad:      u16
+    title:     [48]u8
+    body:      [96]u8
+    icon:      [40]u8
+end
 
 export struct PanelState
     width_pt:         i32
@@ -170,22 +255,44 @@ export struct PanelState
     pressed_zone:     i32
     clock_minute:     u32
     clock_len:        u32
+    clock_24h:        u32
+    night_light:      u32
+    dnd_enabled:      u32
+    net_offline:      u32
+    launcher_view:    u32       // 0 = Grid, 1 = Categories
+    launcher_cat:     u32       // 0..5 selected category
+    launcher_page:    u32       // 0..2 grid page
+    selected_idx:     i32       // keyboard selected index in filtered list
     search_len:       u32
+    cal_year:         u32
+    cal_month:        u32       // 1..12
+    cal_today_day:    u32       // 1..31
+    cal_selected_day: u32       // 1..31
+    dmenu_x:          i32
+    dmenu_y:          i32
+    catalog_count:    u32
+    notif_count:      u32
+    toast_active:     u32
     dirty:            u32
+    toast_expire_ns:  u64
     clock_buf:        [24]u8
     search_buf:       [32]u8
+    catalog:          [24]CatalogApp
+    notifs:           [8]NotifItem
 end
 
 export struct Action
-    kind:      u32
-    theme:     u32
-    accent:    u32
-    scale_q16: u32
-    panel_h:   u32
-    key_grab:  u32
-    path_len:  u32
-    _pad:      u32
-    path:      [64]u8
+    kind:        u32
+    theme:       u32
+    accent:      u32
+    scale_q16:   u32
+    panel_h:     u32
+    key_grab:    u32
+    path_len:    u32
+    night_light: u32
+    dnd_enabled: u32
+    clock_24h:   u32
+    path:        [64]u8
 end
 
 export struct RenderEnv
@@ -284,6 +391,11 @@ _gfx_vec_render:
         return _gfx_scale_min1(v, q)
     end
 
+    function umod64(num: u64, den: u64): u64
+        local q: u64 = _gfx_udiv64(num, den)
+        return num - q * den
+    end
+
     function clear_action(act: *Action)
         act.kind = ACTION_NONE
         act.theme = 0xFFFFFFFF
@@ -292,12 +404,15 @@ _gfx_vec_render:
         act.panel_h = BAR_HEIGHT_PT
         act.key_grab = 0
         act.path_len = 0
-        act._pad = 0
+        act.night_light = 0xFFFFFFFF
+        act.dnd_enabled = 0xFFFFFFFF
+        act.clock_24h = 0xFFFFFFFF
     end
 
-    function copy_path(dst: *u8, src: *const u8, len: u32): u32
+    function copy_bytes(dst: *u8, cap: u32, src: *const u8, len: u32): u32
+        if cap == 0 then return 0 end
         local n: u32 = len
-        if n > 63 then n = 63 end
+        if n >= cap then n = cap - 1 end
         local i: u32 = 0
         while i < n do
             dst[i] = src[i]
@@ -307,6 +422,14 @@ _gfx_vec_render:
         return n
     end
 
+    function cstr_len(s: *const u8, max_n: u32): u32
+        local i: u32 = 0
+        while i < max_n and s[i] ~= 0 do
+            i += 1
+        end
+        return i
+    end
+
     function to_lower(c: u8): u8
         if c >= 65 and c <= 90 then
             return c + 32
@@ -314,88 +437,224 @@ _gfx_vec_render:
         return c
     end
 
-    function app_name_ptr(idx: u32): *const u8
-        if idx == 0 then return "Terminal" end
-        if idx == 1 then return "Files" end
-        if idx == 2 then return "Settings" end
-        if idx == 3 then return "Code" end
-        if idx == 4 then return "Showcase" end
-        return "Multitasking"
-    end
-
-    function app_name_len(idx: u32): u32
-        if idx == 0 then return 8 end
-        if idx == 1 then return 5 end
-        if idx == 2 then return 8 end
-        if idx == 3 then return 4 end
-        if idx == 4 then return 8 end
-        return 12
-    end
-
-    function app_icon_ptr(idx: u32): *const u8
-        if idx == 0 then return "utilities-terminal" end
-        if idx == 1 then return "system-file-manager" end
-        if idx == 2 then return "preferences-system" end
-        if idx == 3 then return "accessories-text-editor" end
-        if idx == 4 then return "applications-development" end
-        return "multitasking-view"
-    end
-
-    function app_icon_len(idx: u32): u32
-        if idx == 0 then return 18 end
-        if idx == 1 then return 19 end
-        if idx == 2 then return 18 end
-        if idx == 3 then return 23 end
-        if idx == 4 then return 24 end
-        return 17
-    end
-
-    function app_path_ptr(idx: u32): *const u8
-        if idx == 0 then return "/apps/Terminal.app" end
-        if idx == 1 then return "/apps/Files.app" end
-        if idx == 2 then return "/apps/Settings.app" end
-        if idx == 3 then return "/apps/Code.app" end
-        if idx == 4 then return "/apps/Showcase.app" end
-        return ""
-    end
-
-    function app_path_len(idx: u32): u32
-        if idx == 0 then return 18 end
-        if idx == 1 then return 15 end
-        if idx == 2 then return 18 end
-        if idx == 3 then return 14 end
-        if idx == 4 then return 18 end
-        return 0
-    end
-
-    // Case-insensitive substring check: does app[idx] name contain search_buf[0..search_len)?
-    function app_matches_search(st: *const PanelState, idx: u32): bool
-        if st.search_len == 0 then
-            return true
+    function streq_ci(a: *const u8, alen: u32, b: *const u8, blen: u32): bool
+        if alen ~= blen then return false end
+        local i: u32 = 0
+        while i < alen do
+            if to_lower(a[i]) ~= to_lower(b[i]) then return false end
+            i += 1
         end
-        local name: *const u8 = app_name_ptr(idx)
-        local nlen: u32 = app_name_len(idx)
-        local qlen: u32 = st.search_len
-        if qlen > nlen then
-            return false
-        end
+        return true
+    end
+
+    function contains_ci(hay: *const u8, hlen: u32, needle: *const u8, nlen: u32): bool
+        if nlen == 0 then return true end
+        if nlen > hlen then return false end
         local start: u32 = 0
-        while start + qlen <= nlen do
+        while start + nlen <= hlen do
             local j: u32 = 0
             local ok: bool = true
-            while j < qlen do
-                if to_lower(name[start + j]) ~= to_lower(st.search_buf[j]) then
+            while j < nlen do
+                if to_lower(hay[start + j]) ~= to_lower(needle[j]) then
                     ok = false
                     break
                 end
                 j += 1
             end
-            if ok then
-                return true
-            end
+            if ok then return true end
             start += 1
         end
         return false
+    end
+
+    // ========================================================================
+    // Dynamic App Catalog & Filtering Helpers
+    // ========================================================================
+
+    function set_catalog_entry(app: *CatalogApp, name: *const u8, cat: *const u8, path: *const u8, ico: *const u8, is_ov: u32)
+        app.name_len = copy_bytes(&app.name[0], 32, name, cstr_len(name, 31)) as u16
+        app.cat_len = copy_bytes(&app.category[0], 24, cat, cstr_len(cat, 23)) as u16
+        app.path_len = copy_bytes(&app.path[0], 48, path, cstr_len(path, 47)) as u16
+        app.icon_len = copy_bytes(&app.icon[0], 40, ico, cstr_len(ico, 39)) as u16
+        app.is_overview = is_ov
+    end
+
+    function init_default_catalog(st: *PanelState)
+        st.catalog_count = 6
+        set_catalog_entry(&st.catalog[0], "Terminal", "System", "/apps/Terminal.app", "utilities-terminal", 0)
+        set_catalog_entry(&st.catalog[1], "Files", "System", "/apps/Files.app", "system-file-manager", 0)
+        set_catalog_entry(&st.catalog[2], "Settings", "System", "/apps/Settings.app", "preferences-system", 0)
+        set_catalog_entry(&st.catalog[3], "Code", "Development", "/apps/Code.app", "accessories-text-editor", 0)
+        set_catalog_entry(&st.catalog[4], "Showcase", "Development", "/apps/Showcase.app", "applications-development", 0)
+        set_catalog_entry(&st.catalog[5], "Multitasking", "System", "", "multitasking-view", 1)
+    end
+
+    function cat_label_ptr(ci: u32): *const u8
+        if ci == 0 then return "All" end
+        if ci == 1 then return "Accessories" end
+        if ci == 2 then return "Development" end
+        if ci == 3 then return "Graphics" end
+        if ci == 4 then return "Internet" end
+        return "System"
+    end
+
+    function cat_label_len(ci: u32): u32
+        if ci == 0 then return 3 end
+        if ci == 1 then return 11 end
+        if ci == 2 then return 11 end
+        if ci == 3 then return 8 end
+        if ci == 4 then return 8 end
+        return 6
+    end
+
+    function app_matches_filter(st: *const PanelState, idx: u32): bool
+        if idx >= st.catalog_count then return false end
+        // Category filter in Category View (when search is empty)
+        if st.launcher_view == 1 and st.launcher_cat > 0 and st.search_len == 0 then
+            local cp: *const u8 = cat_label_ptr(st.launcher_cat)
+            local cl: u32 = cat_label_len(st.launcher_cat)
+            if not streq_ci(&st.catalog[idx].category[0], st.catalog[idx].cat_len as u32, cp, cl) then
+                return false
+            end
+        end
+        if st.search_len == 0 then
+            return true
+        end
+        if contains_ci(&st.catalog[idx].name[0], st.catalog[idx].name_len as u32, &st.search_buf[0], st.search_len) then
+            return true
+        end
+        if contains_ci(&st.catalog[idx].category[0], st.catalog[idx].cat_len as u32, &st.search_buf[0], st.search_len) then
+            return true
+        end
+        return false
+    end
+
+    function count_filtered_apps(st: *const PanelState): u32
+        local n: u32 = 0
+        local i: u32 = 0
+        while i < st.catalog_count do
+            if app_matches_filter(st, i) then
+                n += 1
+            end
+            i += 1
+        end
+        return n
+    end
+
+    function nth_filtered_app(st: *const PanelState, target: u32): i32
+        local vis: u32 = 0
+        local i: u32 = 0
+        while i < st.catalog_count do
+            if app_matches_filter(st, i) then
+                if vis == target then
+                    return i as i32
+                end
+                vis += 1
+            end
+            i += 1
+        end
+        return -1
+    end
+
+    // ========================================================================
+    // Pure-Integer Gregorian Calendar & Clock Formatting
+    // ========================================================================
+
+    function is_leap_year(y: u32): bool
+        local y64: u64 = y as u64
+        if umod64(y64, 400) == 0 then return true end
+        if umod64(y64, 100) == 0 then return false end
+        return umod64(y64, 4) == 0
+    end
+
+    function days_in_month(y: u32, m: u32): u32
+        if m == 2 then
+            if is_leap_year(y) then return 29 end
+            return 28
+        end
+        if m == 4 or m == 6 or m == 9 or m == 11 then
+            return 30
+        end
+        return 31
+    end
+
+    // Sakamoto's pure-integer Gregorian weekday algorithm: 0=Sun, 1=Mon, ..., 6=Sat
+    function day_of_week(y_in: u32, m: u32, d: u32): u32
+        local y: u64 = y_in as u64
+        if m < 3 then
+            y -= 1
+        end
+        local t: u64 = 0
+        if m == 1 then t = 0
+        elseif m == 2 then t = 3
+        elseif m == 3 then t = 2
+        elseif m == 4 then t = 5
+        elseif m == 5 then t = 0
+        elseif m == 6 then t = 3
+        elseif m == 7 then t = 5
+        elseif m == 8 then t = 1
+        elseif m == 9 then t = 4
+        elseif m == 10 then t = 6
+        elseif m == 11 then t = 2
+        else t = 4
+        end
+        local sum: u64 = y + _gfx_udiv64(y, 4) - _gfx_udiv64(y, 100) + _gfx_udiv64(y, 400) + t + (d as u64)
+        return umod64(sum, 7) as u32
+    end
+
+    function month_name_ptr(m: u32): *const u8
+        if m == 1 then return "January" end
+        if m == 2 then return "February" end
+        if m == 3 then return "March" end
+        if m == 4 then return "April" end
+        if m == 5 then return "May" end
+        if m == 6 then return "June" end
+        if m == 7 then return "July" end
+        if m == 8 then return "August" end
+        if m == 9 then return "September" end
+        if m == 10 then return "October" end
+        if m == 11 then return "November" end
+        return "December"
+    end
+
+    function month_name_len(m: u32): u32
+        if m == 1 then return 7 end
+        if m == 2 then return 8 end
+        if m == 3 then return 5 end
+        if m == 4 then return 5 end
+        if m == 5 then return 3 end
+        if m == 6 then return 4 end
+        if m == 7 then return 4 end
+        if m == 8 then return 6 end
+        if m == 9 then return 9 end
+        if m == 10 then return 7 end
+        if m == 11 then return 8 end
+        return 8
+    end
+
+    function format_u32_buf(dst: *u8, pos: u32, cap: u32, val: u32): u32
+        local tmp: [12]u8
+        local n: u32 = 0
+        local v: u64 = val as u64
+        if v == 0 then
+            tmp[0] = 48
+            n = 1
+        else
+            while v > 0 and n < 12 do
+                local q: u64 = _gfx_udiv64(v, 10)
+                local rem: u64 = v - q * 10
+                tmp[n] = (48 + rem) as u8
+                n += 1
+                v = q
+            end
+        end
+        local p: u32 = pos
+        while n > 0 and p < cap do
+            n -= 1
+            dst[p] = tmp[n]
+            p += 1
+        end
+        return p
     end
 
     function format_clock(st: *PanelState, total_minutes: u32)
@@ -403,8 +662,8 @@ _gfx_vec_render:
         local raw_min: u64 = (12 * 60) + (total_minutes as u64)
         local days: u64 = _gfx_udiv64(raw_min, 1440)
         local mins_day: u32 = (raw_min - days * 1440) as u32
-        local hh: u32 = _gfx_udiv64(mins_day as u64, 60) as u32
-        local mm: u32 = mins_day - hh * 60
+        local hh24: u32 = _gfx_udiv64(mins_day as u64, 60) as u32
+        local mm: u32 = mins_day - hh24 * 60
 
         local pfx: *const u8 = "Dec 8  "
         local i: u32 = 0
@@ -412,22 +671,54 @@ _gfx_vec_render:
             st.clock_buf[i] = pfx[i]
             i += 1
         end
+
+        local hh: u32 = hh24
+        local is_pm: bool = false
+        if st.clock_24h == 0 then
+            if hh >= 12 then
+                is_pm = true
+                if hh > 12 then hh -= 12 end
+            else
+                if hh == 0 then hh = 12 end
+            end
+        end
+
         local h10: u32 = _gfx_udiv64(hh as u64, 10) as u32
         local h1: u32 = hh - h10 * 10
         local m10: u32 = _gfx_udiv64(mm as u64, 10) as u32
         local m1: u32 = mm - m10 * 10
 
-        st.clock_buf[7] = (48 + h10) as u8
-        st.clock_buf[8] = (48 + h1) as u8
-        st.clock_buf[9] = 58    // ':'
-        st.clock_buf[10] = (48 + m10) as u8
-        st.clock_buf[11] = (48 + m1) as u8
-        st.clock_buf[12] = 0
-        st.clock_len = 12
+        local p: u32 = 7
+        if st.clock_24h ~= 0 or h10 > 0 then
+            st.clock_buf[p] = (48 + h10) as u8
+            p += 1
+        end
+        st.clock_buf[p] = (48 + h1) as u8
+        p += 1
+        st.clock_buf[p] = 58    // ':'
+        p += 1
+        st.clock_buf[p] = (48 + m10) as u8
+        p += 1
+        st.clock_buf[p] = (48 + m1) as u8
+        p += 1
+        if st.clock_24h == 0 then
+            st.clock_buf[p] = 32
+            p += 1
+            if is_pm then
+                st.clock_buf[p] = 80    // 'P'
+            else
+                st.clock_buf[p] = 65    // 'A'
+            end
+            p += 1
+            st.clock_buf[p] = 77        // 'M'
+            p += 1
+        end
+        st.clock_buf[p] = 0
+        st.clock_len = p
     end
 
     // ========================================================================
-    // Public State Lifecycle
+    // Public State Lifecycle & Incoming Shell Events
     // ========================================================================
 
     export function init(st: *PanelState)
@@ -444,8 +735,26 @@ _gfx_vec_render:
         st.hover_zone = ZONE_NONE
         st.pressed_zone = ZONE_NONE
         st.clock_minute = 0xFFFFFFFF
+        st.clock_24h = 1
+        st.night_light = 0
+        st.dnd_enabled = 0
+        st.net_offline = 0
+        st.launcher_view = 0
+        st.launcher_cat = 0
+        st.launcher_page = 0
+        st.selected_idx = 0
         st.search_len = 0
         st.search_buf[0] = 0
+        st.cal_year = 2026
+        st.cal_month = 12
+        st.cal_today_day = 8
+        st.cal_selected_day = 8
+        st.dmenu_x = 100
+        st.dmenu_y = 100
+        st.notif_count = 0
+        st.toast_active = 0
+        st.toast_expire_ns = 0
+        init_default_catalog(st)
         format_clock(st, 0)
         st.clock_minute = 0
         st.dirty = 1
@@ -495,7 +804,151 @@ _gfx_vec_render:
         end
     end
 
-    export function on_clock_tick(st: *PanelState, mono_ns: u64)
+    export function on_app_catalog(st: *PanelState, msg_ptr: *const u8, msg_len: u32)
+        if msg_len < (sizeof(proto.AppCatalogHeader) as u32) then
+            return
+        end
+        local hdr: *const proto.AppCatalogHeader = msg_ptr as *const proto.AppCatalogHeader
+        local cnt: u32 = hdr.entry_count
+        if cnt == 0 then return end
+        if cnt > MAX_CATALOG then cnt = MAX_CATALOG end
+
+        local base_off: u32 = sizeof(proto.AppCatalogHeader) as u32
+        local stride: u32 = sizeof(proto.AppCatalogEntry) as u32
+        local out_n: u32 = 0
+        local i: u32 = 0
+        while i < cnt do
+            local off: u32 = base_off + i * stride
+            if off + stride > msg_len then break end
+            local ent: *const proto.AppCatalogEntry = (((msg_ptr as u64) + (off as u64)) as *const proto.AppCatalogEntry)
+            st.catalog[out_n].name_len = copy_bytes(&st.catalog[out_n].name[0], 32, &ent.name[0], ent.name_len as u32) as u16
+            st.catalog[out_n].cat_len = copy_bytes(&st.catalog[out_n].category[0], 24, &ent.category[0], ent.category_len as u32) as u16
+            st.catalog[out_n].path_len = copy_bytes(&st.catalog[out_n].path[0], 48, &ent.path[0], ent.path_len as u32) as u16
+            st.catalog[out_n].icon_len = copy_bytes(&st.catalog[out_n].icon[0], 40, &ent.icon[0], ent.icon_len as u32) as u16
+            st.catalog[out_n].is_overview = 0
+            out_n += 1
+            i += 1
+        end
+        // Append Multitasking View shortcut if room remains
+        if out_n < MAX_CATALOG then
+            set_catalog_entry(&st.catalog[out_n], "Multitasking", "System", "", "multitasking-view", 1)
+            out_n += 1
+        end
+        if out_n > 0 then
+            st.catalog_count = out_n
+            st.selected_idx = 0
+            st.launcher_page = 0
+            st.dirty = 1
+        end
+    end
+
+    export function on_prefs(st: *PanelState, msg_ptr: *const u8, msg_len: u32)
+        if msg_len < (sizeof(proto.PrefsRequest) as u32) then
+            return
+        end
+        local req: *const proto.PrefsRequest = msg_ptr as *const proto.PrefsRequest
+        local changed: u32 = 0
+        if req.night_light ~= 0xFFFFFFFF and req.night_light <= 100 then
+            if st.night_light ~= req.night_light then
+                st.night_light = req.night_light
+                changed = 1
+            end
+        end
+        if req.dnd_enabled ~= 0xFFFFFFFF then
+            local v: u32 = 0
+            if req.dnd_enabled ~= 0 then v = 1 end
+            if st.dnd_enabled ~= v then
+                st.dnd_enabled = v
+                changed = 1
+            end
+        end
+        if req.clock_24h ~= 0xFFFFFFFF then
+            local v: u32 = 0
+            if req.clock_24h ~= 0 then v = 1 end
+            if st.clock_24h ~= v then
+                st.clock_24h = v
+                format_clock(st, st.clock_minute)
+                changed = 1
+            end
+        end
+        if changed ~= 0 then
+            st.dirty = 1
+        end
+    end
+
+    export function on_notify(st: *PanelState, msg_ptr: *const u8, msg_len: u32, mono_ns: u64, out_act: *Action): u32
+        clear_action(out_act)
+        if msg_len < (sizeof(proto.NotifyMessage) as u32) then
+            return ACTION_NONE
+        end
+        local msg: *const proto.NotifyMessage = msg_ptr as *const proto.NotifyMessage
+
+        // Shift existing notifications down so index 0 is always newest
+        local cap_shift: u32 = st.notif_count
+        if cap_shift >= MAX_NOTIFS then cap_shift = MAX_NOTIFS - 1 end
+        local k: u32 = cap_shift
+        while k > 0 do
+            local dst_i: u32 = k
+            local src_i: u32 = k - 1
+            st.notifs[dst_i].urgency = st.notifs[src_i].urgency
+            st.notifs[dst_i].title_len = copy_bytes(&st.notifs[dst_i].title[0], 48, &st.notifs[src_i].title[0], st.notifs[src_i].title_len as u32) as u16
+            st.notifs[dst_i].body_len = copy_bytes(&st.notifs[dst_i].body[0], 96, &st.notifs[src_i].body[0], st.notifs[src_i].body_len as u32) as u16
+            st.notifs[dst_i].icon_len = copy_bytes(&st.notifs[dst_i].icon[0], 40, &st.notifs[src_i].icon[0], st.notifs[src_i].icon_len as u32) as u16
+            k -= 1
+        end
+
+        st.notifs[0].urgency = msg.urgency
+        st.notifs[0].title_len = copy_bytes(&st.notifs[0].title[0], 48, &msg.title[0], msg.title_len as u32) as u16
+        st.notifs[0].body_len = copy_bytes(&st.notifs[0].body[0], 96, &msg.body[0], msg.body_len as u32) as u16
+        if msg.icon_len > 0 then
+            st.notifs[0].icon_len = copy_bytes(&st.notifs[0].icon[0], 40, &msg.icon[0], msg.icon_len as u32) as u16
+        else
+            st.notifs[0].icon_len = copy_bytes(&st.notifs[0].icon[0], 40, "dialog-information", 18) as u16
+        end
+        if st.notif_count < MAX_NOTIFS then
+            st.notif_count += 1
+        end
+        st.dirty = 1
+
+        // Display sleek floating toast if DND is off and no dropdown is open
+        if st.dnd_enabled == 0 and st.popover == POPOVER_NONE then
+            st.toast_active = 1
+            st.toast_expire_ns = mono_ns + TOAST_DURATION_NS
+            out_act.kind = ACTION_RESIZE_PANEL
+            out_act.panel_h = TOAST_HEIGHT_PT
+            out_act.key_grab = 0
+            return ACTION_RESIZE_PANEL
+        end
+        return ACTION_NONE
+    end
+
+    export function on_desktop_menu(st: *PanelState, raw_x: i32, raw_y: i32, out_act: *Action): u32
+        clear_action(out_act)
+        local mx: i32 = raw_x
+        local my: i32 = raw_y
+        local max_x: i32 = st.width_pt - DMENU_W - 8
+        if max_x < 8 then max_x = 8 end
+        if mx < 8 then mx = 8 end
+        if mx > max_x then mx = max_x end
+        if my < 32 then my = 32 end
+        if my > 560 then my = 560 end
+
+        st.dmenu_x = mx
+        st.dmenu_y = my
+        st.popover = POPOVER_DESKTOP_MENU
+        st.toast_active = 0
+        st.hover_zone = ZONE_NONE
+        st.pressed_zone = ZONE_NONE
+        st.dirty = 1
+
+        out_act.kind = ACTION_RESIZE_PANEL
+        out_act.panel_h = (my + DMENU_H + 12) as u32
+        out_act.key_grab = 1
+        return ACTION_RESIZE_PANEL
+    end
+
+    export function on_clock_tick(st: *PanelState, mono_ns: u64, out_act: *Action): u32
+        clear_action(out_act)
         // minutes = mono_ns / 60_000_000_000
         local mins: u32 = _gfx_udiv64(mono_ns, 60000000000) as u32
         if mins ~= st.clock_minute then
@@ -503,11 +956,41 @@ _gfx_vec_render:
             format_clock(st, mins)
             st.dirty = 1
         end
+        // Auto-dismiss transient notification toast after 4 seconds
+        if st.toast_active ~= 0 and mono_ns >= st.toast_expire_ns then
+            st.toast_active = 0
+            st.dirty = 1
+            if st.popover == POPOVER_NONE then
+                out_act.kind = ACTION_RESIZE_PANEL
+                out_act.panel_h = BAR_HEIGHT_PT
+                out_act.key_grab = 0
+                return ACTION_RESIZE_PANEL
+            end
+        end
+        return ACTION_NONE
     end
 
     // ========================================================================
-    // Hit Testing (Logical Points)
+    // Popover Card Origins & Hit Testing (Logical Points)
     // ========================================================================
+
+    function cal_card_x(st: *const PanelState): i32
+        local x: i32 = (st.width_pt - CAL_W) >> 1
+        if x < 8 then x = 8 end
+        return x
+    end
+
+    function net_card_x(st: *const PanelState): i32
+        local x: i32 = st.width_pt - NET_W - 44
+        if x < 8 then x = 8 end
+        return x
+    end
+
+    function notif_card_x(st: *const PanelState): i32
+        local x: i32 = st.width_pt - NOTIF_W - 20
+        if x < 8 then x = 8 end
+        return x
+    end
 
     function quick_card_x(st: *const PanelState): i32
         local qx: i32 = st.width_pt - QUICK_W - 8
@@ -515,49 +998,188 @@ _gfx_vec_render:
         return qx
     end
 
+    function toast_card_x(st: *const PanelState): i32
+        local tx: i32 = st.width_pt - TOAST_W - 8
+        if tx < 8 then tx = 8 end
+        return tx
+    end
+
+    function hit_test_top_bar(st: *const PanelState, x: i32): i32
+        if x >= 0 and x < 116 then
+            return ZONE_BAR_APPS
+        end
+        local rx_pt: i32 = st.width_pt - 96
+        if x >= (rx_pt + 50) and x < st.width_pt then
+            return ZONE_BAR_QUICK
+        end
+        if x >= (rx_pt + 22) and x < (rx_pt + 50) then
+            return ZONE_BAR_NOTIF
+        end
+        if x >= (rx_pt - 8) and x < (rx_pt + 22) then
+            return ZONE_BAR_NET
+        end
+        local cx: i32 = st.width_pt >> 1
+        if x >= (cx - 72) and x <= (cx + 72) then
+            return ZONE_BAR_CLOCK
+        end
+        return ZONE_NONE
+    end
+
     function hit_test(st: *const PanelState, x: i32, y: i32): i32
-        // Top 28pt panel bar
+        // 1. Top 28pt panel bar
         if y >= 0 and y < (BAR_HEIGHT_PT as i32) then
-            if x >= 0 and x < 116 then
-                return ZONE_BAR_APPS
-            end
-            if x >= (st.width_pt - 108) and x < st.width_pt then
-                return ZONE_BAR_QUICK
-            end
-            local cx: i32 = st.width_pt >> 1
-            if x >= (cx - 64) and x <= (cx + 64) then
-                return ZONE_BAR_CLOCK
+            return hit_test_top_bar(st, x)
+        end
+
+        // 2. Transient notification toast card
+        if st.popover == POPOVER_NONE and st.toast_active ~= 0 then
+            local tx: i32 = toast_card_x(st)
+            if x >= tx and x < (tx + TOAST_W) and y >= TOAST_Y and y < (TOAST_Y + TOAST_H) then
+                return ZONE_TOAST_CARD
             end
             return ZONE_NONE
         end
 
-        // Applications Launcher popover card
+        // 3. Applications Launcher popover card
         if st.popover == POPOVER_LAUNCHER then
             if x < LAUNCHER_X or x >= (LAUNCHER_X + LAUNCHER_W) or y < LAUNCHER_Y or y >= (LAUNCHER_Y + LAUNCHER_H) then
                 return ZONE_NONE
             end
-            // 3-column x 2-row grid starting at (LAUNCHER_X + 16, LAUNCHER_Y + 62), cell 136x124
-            local gx0: i32 = LAUNCHER_X + 16
-            local gy0: i32 = LAUNCHER_Y + 62
-            local vis: u32 = 0
-            local i: u32 = 0
-            while i < APP_COUNT do
-                if app_matches_search(st, i) then
-                    local row: i32 = _gfx_udiv64(vis as u64, 3) as i32
-                    local col: i32 = (vis as i32) - row * 3
-                    local tx: i32 = gx0 + col * 136
-                    local ty: i32 = gy0 + row * 124
-                    if x >= tx and x < (tx + 128) and y >= ty and y < (ty + 114) then
-                        return ZONE_APP_BASE + (i as i32)
+            local lx: i32 = x - LAUNCHER_X
+            local ly: i32 = y - LAUNCHER_Y
+
+            // View switcher segmented buttons at (14, 12), 2 x 30x28
+            if ly >= 12 and ly < 40 then
+                if lx >= 14 and lx < 44 then return ZONE_VIEW_GRID end
+                if lx >= 44 and lx < 74 then return ZONE_VIEW_LIST end
+            end
+
+            if st.launcher_view == 0 then
+                // Grid view: 3x3 cells starting at (16, 54), cell pitch 142 x 106
+                local vis: u32 = 0
+                local page_start: u32 = st.launcher_page * 9
+                local i: u32 = 0
+                while i < st.catalog_count do
+                    if app_matches_filter(st, i) then
+                        if vis >= page_start and vis < (page_start + 9) then
+                            local slot: u32 = vis - page_start
+                            local row: i32 = _gfx_udiv64(slot as u64, 3) as i32
+                            local col: i32 = (slot as i32) - row * 3
+                            local tx: i32 = 16 + col * 142
+                            local ty: i32 = 54 + row * 106
+                            if lx >= tx and lx < (tx + 136) and ly >= ty and ly < (ty + 98) then
+                                return ZONE_APP_BASE + (i as i32)
+                            end
+                        end
+                        vis += 1
                     end
-                    vis += 1
+                    i += 1
                 end
-                i += 1
+                // Pagination dots at bottom when > 9 apps
+                if vis > 9 and ly >= 368 and ly < 390 then
+                    local pages: u32 = (_gfx_udiv64((vis + 8) as u64, 9)) as u32
+                    if pages > 3 then pages = 3 end
+                    local px0: i32 = (LAUNCHER_W - (pages as i32) * 20) >> 1
+                    local pi: u32 = 0
+                    while pi < pages do
+                        local dx: i32 = px0 + (pi as i32) * 20
+                        if lx >= dx and lx < (dx + 16) then
+                            return ZONE_PAGE_BASE + (pi as i32)
+                        end
+                        pi += 1
+                    end
+                end
+            else
+                // Category view: left sidebar (14..128) + right app list (138..442)
+                if lx >= 14 and lx < 128 and ly >= 54 then
+                    local ci: i32 = _gfx_udiv64((ly - 54) as u64, 34) as i32
+                    if ci >= 0 and ci < (CAT_COUNT as i32) then
+                        return ZONE_CAT_BASE + ci
+                    end
+                end
+                if lx >= 138 and lx < (LAUNCHER_W - 14) and ly >= 54 then
+                    local row: i32 = _gfx_udiv64((ly - 54) as u64, 44) as i32
+                    if row >= 0 and row < 7 then
+                        local idx: i32 = nth_filtered_app(st, row as u32)
+                        if idx >= 0 then
+                            return ZONE_APP_BASE + idx
+                        end
+                    end
+                end
             end
             return ZONE_NONE
         end
 
-        // Quick Settings popover card
+        // 4. Calendar popover card
+        if st.popover == POPOVER_CALENDAR then
+            local cx: i32 = cal_card_x(st)
+            if x < cx or x >= (cx + CAL_W) or y < CAL_Y or y >= (CAL_Y + CAL_H) then
+                return ZONE_NONE
+            end
+            local lx: i32 = x - cx
+            local ly: i32 = y - CAL_Y
+            // Header buttons: < (14..40), > (198..224), Today (230..286)
+            if ly >= 14 and ly < 42 then
+                if lx >= 14 and lx < 42 then return ZONE_CAL_PREV end
+                if lx >= 196 and lx < 224 then return ZONE_CAL_NEXT end
+                if lx >= 230 and lx < 286 then return ZONE_CAL_TODAY end
+            end
+            // Calendar grid: 7 cols x 6 rows starting at (18, 70), pitch 38 x 30
+            if ly >= 70 and ly < 250 and lx >= 18 and lx < (18 + 7 * 38) then
+                local col: u32 = _gfx_udiv64((lx - 18) as u64, 38) as u32
+                local row: u32 = _gfx_udiv64((ly - 70) as u64, 30) as u32
+                local first_dow: u32 = day_of_week(st.cal_year, st.cal_month, 1)
+                local dim: u32 = days_in_month(st.cal_year, st.cal_month)
+                local cell: u32 = row * 7 + col
+                if cell >= first_dow then
+                    local day: u32 = cell - first_dow + 1
+                    if day >= 1 and day <= dim then
+                        return ZONE_CAL_DAY_BASE + ((day - 1) as i32)
+                    end
+                end
+            end
+            // Footer System Settings link
+            if ly >= 272 and ly < 306 and lx >= 136 and lx < (CAL_W - 14) then
+                return ZONE_CAL_SETTINGS
+            end
+            return ZONE_NONE
+        end
+
+        // 5. Network indicator popover card
+        if st.popover == POPOVER_NETWORK then
+            local nx: i32 = net_card_x(st)
+            if x < nx or x >= (nx + NET_W) or y < NET_Y or y >= (NET_Y + NET_H) then
+                return ZONE_NONE
+            end
+            local lx: i32 = x - nx
+            local ly: i32 = y - NET_Y
+            if ly >= 14 and ly < 50 and lx >= 14 and lx < (NET_W - 14) then
+                return ZONE_NET_TOGGLE
+            end
+            if ly >= 136 and ly < 170 and lx >= 14 and lx < (NET_W - 14) then
+                return ZONE_NET_SETTINGS
+            end
+            return ZONE_NONE
+        end
+
+        // 6. Notifications indicator popover card
+        if st.popover == POPOVER_NOTIF then
+            local fx: i32 = notif_card_x(st)
+            if x < fx or x >= (fx + NOTIF_W) or y < NOTIF_Y or y >= (NOTIF_Y + NOTIF_H) then
+                return ZONE_NONE
+            end
+            local lx: i32 = x - fx
+            local ly: i32 = y - NOTIF_Y
+            if ly >= 14 and ly < 50 and lx >= 14 and lx < (NOTIF_W - 14) then
+                return ZONE_NOTIF_DND
+            end
+            if ly >= 228 and ly < 260 and lx >= 14 and lx < (NOTIF_W - 14) then
+                return ZONE_NOTIF_CLEAR
+            end
+            return ZONE_NONE
+        end
+
+        // 7. Quick Settings popover card (EXACT coordinates preserved for test_rayquaza_e2e.py!)
         if st.popover == POPOVER_QUICK then
             local qx: i32 = quick_card_x(st)
             if x < qx or x >= (qx + QUICK_W) or y < QUICK_Y or y >= (QUICK_Y + QUICK_H) then
@@ -566,11 +1188,11 @@ _gfx_vec_render:
             local lx: i32 = x - qx
             local ly: i32 = y - QUICK_Y
 
-            // Row 1 (Dark Style toggle): y in [14..50)
+            // Row 1 (Dark Style toggle): ly in [14..50) => y in [46..82) -> (966, 62)
             if ly >= 14 and ly < 50 and lx >= 14 and lx < (QUICK_W - 14) then
                 return ZONE_QUICK_DARK
             end
-            // Row 2 (8 Aqua accent swatches): y in [78..112), x starts at 18, pitch 30
+            // Row 2 (8 Aqua accent swatches): ly in [76..112) => y in [108..144) -> (806, 126)
             if ly >= 76 and ly < 112 then
                 local ai: i32 = 0
                 while ai < 8 do
@@ -581,8 +1203,8 @@ _gfx_vec_render:
                     ai += 1
                 end
             end
-            // Row 3 (Scale segmented pills 100% / 150% / 200%): y in [138..172)
-            if ly >= 136 and ly < 172 then
+            // Row 3 (Scale segmented pills 100% / 150% / 200%): ly in [128..158)
+            if ly >= 128 and ly < 158 then
                 local si: i32 = 0
                 while si < 3 do
                     local sx: i32 = 16 + si * 80
@@ -592,10 +1214,28 @@ _gfx_vec_render:
                     si += 1
                 end
             end
-            // Row 4 (Shut Down button): y in [192..232)
-            if ly >= 192 and ly < 232 and lx >= 14 and lx < (QUICK_W - 14) then
+            // Row 4 (Night Light toggle): ly in [160..188)
+            if ly >= 160 and ly < 188 and lx >= 14 and lx < (QUICK_W - 14) then
+                return ZONE_QUICK_NIGHT
+            end
+            // Row 5 (Shut Down button): ly in [196..236) => y in [228..268) -> (848, 244)
+            if ly >= 196 and ly < 236 and lx >= 14 and lx < (QUICK_W - 14) then
                 return ZONE_QUICK_SHUTDOWN
             end
+            return ZONE_NONE
+        end
+
+        // 8. Desktop Background Context Menu
+        if st.popover == POPOVER_DESKTOP_MENU then
+            if x < st.dmenu_x or x >= (st.dmenu_x + DMENU_W) or y < st.dmenu_y or y >= (st.dmenu_y + DMENU_H) then
+                return ZONE_NONE
+            end
+            local ly: i32 = y - st.dmenu_y
+            if ly >= 8 and ly < 40 then return ZONE_DMENU_BASE + 0 end
+            if ly >= 40 and ly < 72 then return ZONE_DMENU_BASE + 1 end
+            if ly >= 78 and ly < 110 then return ZONE_DMENU_BASE + 2 end
+            if ly >= 110 and ly < 142 then return ZONE_DMENU_BASE + 3 end
+            return ZONE_NONE
         end
 
         return ZONE_NONE
@@ -603,6 +1243,7 @@ _gfx_vec_render:
 
     function set_popover(st: *PanelState, mode: u32, act: *Action)
         st.popover = mode
+        st.toast_active = 0
         st.hover_zone = ZONE_NONE
         st.pressed_zone = ZONE_NONE
         st.dirty = 1
@@ -610,7 +1251,18 @@ _gfx_vec_render:
         if mode == POPOVER_LAUNCHER then
             st.search_len = 0
             st.search_buf[0] = 0
+            st.selected_idx = 0
+            st.launcher_page = 0
             act.panel_h = LAUNCHER_HEIGHT_PT
+            act.key_grab = 1
+        elseif mode == POPOVER_CALENDAR then
+            act.panel_h = CALENDAR_HEIGHT_PT
+            act.key_grab = 1
+        elseif mode == POPOVER_NETWORK then
+            act.panel_h = NETWORK_HEIGHT_PT
+            act.key_grab = 1
+        elseif mode == POPOVER_NOTIF then
+            act.panel_h = NOTIF_HEIGHT_PT
             act.key_grab = 1
         elseif mode == POPOVER_QUICK then
             act.panel_h = QUICK_HEIGHT_PT
@@ -620,6 +1272,46 @@ _gfx_vec_render:
             act.key_grab = 0
         end
     end
+
+    function zone_to_popover(z: i32): u32
+        if z == ZONE_BAR_APPS then return POPOVER_LAUNCHER end
+        if z == ZONE_BAR_CLOCK then return POPOVER_CALENDAR end
+        if z == ZONE_BAR_NET then return POPOVER_NETWORK end
+        if z == ZONE_BAR_NOTIF then return POPOVER_NOTIF end
+        if z == ZONE_BAR_QUICK then return POPOVER_QUICK end
+        return POPOVER_NONE
+    end
+
+    function trigger_app_launch(st: *PanelState, idx: u32, out_act: *Action): u32
+        if idx >= st.catalog_count then return ACTION_NONE end
+        st.popover = POPOVER_NONE
+        st.dirty = 1
+        if st.catalog[idx].is_overview ~= 0 then
+            out_act.kind = ACTION_TOGGLE_OVERVIEW
+            out_act.panel_h = BAR_HEIGHT_PT
+            out_act.key_grab = 0
+        else
+            out_act.kind = ACTION_LAUNCH_APP
+            out_act.panel_h = BAR_HEIGHT_PT
+            out_act.key_grab = 0
+            out_act.path_len = copy_bytes(&out_act.path[0], 64, &st.catalog[idx].path[0], st.catalog[idx].path_len as u32)
+        end
+        return out_act.kind
+    end
+
+    function trigger_path_launch(st: *PanelState, path: *const u8, plen: u32, out_act: *Action): u32
+        st.popover = POPOVER_NONE
+        st.dirty = 1
+        out_act.kind = ACTION_LAUNCH_APP
+        out_act.panel_h = BAR_HEIGHT_PT
+        out_act.key_grab = 0
+        out_act.path_len = copy_bytes(&out_act.path[0], 64, path, plen)
+        return ACTION_LAUNCH_APP
+    end
+
+    // ========================================================================
+    // Pointer & Keyboard Input Handling (With Hover-Scrubbing!)
+    // ========================================================================
 
     export function on_pointer(st: *PanelState, kind: u32, x_q8: i32, y_q8: i32, button: u32, out_act: *Action): u32
         clear_action(out_act)
@@ -636,6 +1328,15 @@ _gfx_vec_render:
 
         local hz: i32 = hit_test(st, x, y)
         if kind == proto.POINTER_MOVE or kind == proto.POINTER_ENTER then
+            // Elementary/macOS Hover-Scrubbing: moving across top-bar triggers while any dropdown is open switches cleanly!
+            if st.popover ~= POPOVER_NONE and st.popover ~= POPOVER_DESKTOP_MENU and y >= 0 and y < (BAR_HEIGHT_PT as i32) then
+                local want_pop: u32 = zone_to_popover(hz)
+                if want_pop ~= POPOVER_NONE and want_pop ~= st.popover then
+                    set_popover(st, want_pop, out_act)
+                    st.hover_zone = hz
+                    return out_act.kind
+                end
+            end
             if hz ~= st.hover_zone then
                 st.hover_zone = hz
                 st.dirty = 1
@@ -660,41 +1361,123 @@ _gfx_vec_render:
                 return ACTION_NONE
             end
 
-            if pz == ZONE_BAR_APPS then
-                if st.popover == POPOVER_LAUNCHER then
+            // Top-bar triggers
+            local bar_pop: u32 = zone_to_popover(pz)
+            if bar_pop ~= POPOVER_NONE then
+                if st.popover == bar_pop then
                     set_popover(st, POPOVER_NONE, out_act)
                 else
-                    set_popover(st, POPOVER_LAUNCHER, out_act)
+                    set_popover(st, bar_pop, out_act)
                 end
                 return out_act.kind
             end
 
-            if pz == ZONE_BAR_QUICK then
-                if st.popover == POPOVER_QUICK then
-                    set_popover(st, POPOVER_NONE, out_act)
-                else
-                    set_popover(st, POPOVER_QUICK, out_act)
-                end
-                return out_act.kind
-            end
-
-            if pz >= ZONE_APP_BASE and pz < (ZONE_APP_BASE + (APP_COUNT as i32)) then
-                local idx: u32 = (pz - ZONE_APP_BASE) as u32
-                st.popover = POPOVER_NONE
+            // Dismiss transient toast on click
+            if pz == ZONE_TOAST_CARD then
+                st.toast_active = 0
                 st.dirty = 1
-                if idx == 5 then
-                    out_act.kind = ACTION_TOGGLE_OVERVIEW
-                    out_act.panel_h = BAR_HEIGHT_PT
-                    out_act.key_grab = 0
-                else
-                    out_act.kind = ACTION_LAUNCH_APP
-                    out_act.panel_h = BAR_HEIGHT_PT
-                    out_act.key_grab = 0
-                    out_act.path_len = copy_path(&out_act.path[0], app_path_ptr(idx), app_path_len(idx))
-                end
-                return out_act.kind
+                out_act.kind = ACTION_RESIZE_PANEL
+                out_act.panel_h = BAR_HEIGHT_PT
+                out_act.key_grab = 0
+                return ACTION_RESIZE_PANEL
             end
 
+            // Launcher view switcher
+            if pz == ZONE_VIEW_GRID then
+                st.launcher_view = 0
+                st.selected_idx = 0
+                st.dirty = 1
+                return ACTION_NONE
+            end
+            if pz == ZONE_VIEW_LIST then
+                st.launcher_view = 1
+                st.selected_idx = 0
+                st.dirty = 1
+                return ACTION_NONE
+            end
+
+            // Launcher category selection
+            if pz >= ZONE_CAT_BASE and pz < (ZONE_CAT_BASE + (CAT_COUNT as i32)) then
+                st.launcher_cat = (pz - ZONE_CAT_BASE) as u32
+                st.selected_idx = 0
+                st.dirty = 1
+                return ACTION_NONE
+            end
+
+            // Launcher grid pagination
+            if pz >= ZONE_PAGE_BASE and pz < (ZONE_PAGE_BASE + 3) then
+                st.launcher_page = (pz - ZONE_PAGE_BASE) as u32
+                st.dirty = 1
+                return ACTION_NONE
+            end
+
+            // Launcher app launch
+            if pz >= ZONE_APP_BASE and pz < (ZONE_APP_BASE + (MAX_CATALOG as i32)) then
+                return trigger_app_launch(st, (pz - ZONE_APP_BASE) as u32, out_act)
+            end
+
+            // Calendar controls
+            if pz == ZONE_CAL_PREV then
+                if st.cal_month <= 1 then
+                    st.cal_month = 12
+                    if st.cal_year > 1970 then st.cal_year -= 1 end
+                else
+                    st.cal_month -= 1
+                end
+                st.dirty = 1
+                return ACTION_NONE
+            end
+            if pz == ZONE_CAL_NEXT then
+                if st.cal_month >= 12 then
+                    st.cal_month = 1
+                    st.cal_year += 1
+                else
+                    st.cal_month += 1
+                end
+                st.dirty = 1
+                return ACTION_NONE
+            end
+            if pz == ZONE_CAL_TODAY then
+                st.cal_year = 2026
+                st.cal_month = 12
+                st.cal_selected_day = st.cal_today_day
+                st.dirty = 1
+                return ACTION_NONE
+            end
+            if pz == ZONE_CAL_SETTINGS then
+                return trigger_path_launch(st, "/apps/Settings.app", 18, out_act)
+            end
+            if pz >= ZONE_CAL_DAY_BASE and pz < (ZONE_CAL_DAY_BASE + 31) then
+                st.cal_selected_day = ((pz - ZONE_CAL_DAY_BASE) + 1) as u32
+                st.dirty = 1
+                return ACTION_NONE
+            end
+
+            // Network controls
+            if pz == ZONE_NET_TOGGLE then
+                if st.net_offline ~= 0 then st.net_offline = 0 else st.net_offline = 1 end
+                st.dirty = 1
+                return ACTION_NONE
+            end
+            if pz == ZONE_NET_SETTINGS then
+                return trigger_path_launch(st, "/apps/Settings.app", 18, out_act)
+            end
+
+            // Notifications controls
+            if pz == ZONE_NOTIF_DND then
+                if st.dnd_enabled ~= 0 then st.dnd_enabled = 0 else st.dnd_enabled = 1 end
+                st.dirty = 1
+                out_act.kind = ACTION_SET_PREFS
+                out_act.dnd_enabled = st.dnd_enabled
+                return ACTION_SET_PREFS
+            end
+            if pz == ZONE_NOTIF_CLEAR then
+                st.notif_count = 0
+                st.dirty = 1
+                return ACTION_NONE
+            end
+
+            // Quick Settings controls
             if pz == ZONE_QUICK_DARK then
                 if st.theme == (color.THEME_DARK as u32) then
                     st.theme = color.THEME_LIGHT as u32
@@ -736,6 +1519,14 @@ _gfx_vec_render:
                 return out_act.kind
             end
 
+            if pz == ZONE_QUICK_NIGHT then
+                if st.night_light ~= 0 then st.night_light = 0 else st.night_light = 50 end
+                st.dirty = 1
+                out_act.kind = ACTION_SET_PREFS
+                out_act.night_light = st.night_light
+                return ACTION_SET_PREFS
+            end
+
             if pz == ZONE_QUICK_SHUTDOWN then
                 st.popover = POPOVER_NONE
                 st.dirty = 1
@@ -743,6 +1534,17 @@ _gfx_vec_render:
                 out_act.panel_h = BAR_HEIGHT_PT
                 out_act.key_grab = 0
                 return out_act.kind
+            end
+
+            // Desktop Context Menu actions
+            if pz == (ZONE_DMENU_BASE + 0) or pz == (ZONE_DMENU_BASE + 1) then
+                return trigger_path_launch(st, "/apps/Settings.app", 18, out_act)
+            end
+            if pz == (ZONE_DMENU_BASE + 2) then
+                return trigger_path_launch(st, "/apps/Terminal.app", 18, out_act)
+            end
+            if pz == (ZONE_DMENU_BASE + 3) then
+                return trigger_path_launch(st, "/apps/Files.app", 15, out_act)
             end
         end
 
@@ -775,31 +1577,47 @@ _gfx_vec_render:
         end
 
         if st.popover == POPOVER_LAUNCHER then
+            local total: i32 = count_filtered_apps(st) as i32
             if hid_code == HID_BACKSPACE then
                 if st.search_len > 0 then
                     st.search_len -= 1
                     st.search_buf[st.search_len] = 0
+                    st.selected_idx = 0
+                    st.launcher_page = 0
+                    st.dirty = 1
+                end
+                return ACTION_NONE
+            end
+            if hid_code == HID_RIGHT or hid_code == HID_LEFT or hid_code == HID_DOWN or hid_code == HID_UP then
+                if total > 0 then
+                    local step: i32 = 1
+                    if st.launcher_view == 0 and (hid_code == HID_DOWN or hid_code == HID_UP) then
+                        step = 3
+                    end
+                    local sel: i32 = st.selected_idx
+                    if hid_code == HID_RIGHT or hid_code == HID_DOWN then
+                        sel += step
+                        if sel >= total then sel = total - 1 end
+                    else
+                        sel -= step
+                        if sel < 0 then sel = 0 end
+                    end
+                    st.selected_idx = sel
+                    if st.launcher_view == 0 then
+                        st.launcher_page = _gfx_udiv64(sel as u64, 9) as u32
+                    end
                     st.dirty = 1
                 end
                 return ACTION_NONE
             end
             if hid_code == HID_ENTER then
-                local i: u32 = 0
-                while i < APP_COUNT do
-                    if app_matches_search(st, i) then
-                        st.popover = POPOVER_NONE
-                        st.dirty = 1
-                        if i == 5 then
-                            out_act.kind = ACTION_TOGGLE_OVERVIEW
-                            out_act.panel_h = BAR_HEIGHT_PT
-                        else
-                            out_act.kind = ACTION_LAUNCH_APP
-                            out_act.panel_h = BAR_HEIGHT_PT
-                            out_act.path_len = copy_path(&out_act.path[0], app_path_ptr(i), app_path_len(i))
-                        end
-                        return out_act.kind
+                if total > 0 then
+                    local sel: i32 = st.selected_idx
+                    if sel < 0 or sel >= total then sel = 0 end
+                    local app_idx: i32 = nth_filtered_app(st, sel as u32)
+                    if app_idx >= 0 then
+                        return trigger_app_launch(st, app_idx as u32, out_act)
                     end
-                    i += 1
                 end
                 return ACTION_NONE
             end
@@ -808,6 +1626,8 @@ _gfx_vec_render:
                     st.search_buf[st.search_len] = utf32 as u8
                     st.search_len += 1
                     st.search_buf[st.search_len] = 0
+                    st.selected_idx = 0
+                    st.launcher_page = 0
                     st.dirty = 1
                 end
             end
@@ -819,6 +1639,13 @@ _gfx_vec_render:
     // ========================================================================
     // Rendering Helpers (1:1 elementary / Pantheon Craft)
     // ========================================================================
+
+    function set_rect(r: *BoxRect, x: i32, y: i32, w: i32, h: i32)
+        r.x = x
+        r.y = y
+        r.w = w
+        r.h = h
+    end
 
     function fill_box(s: *blit.BlitSurface, r: *const BoxRect, rad: i32, fill_c: u32)
         if r.w <= 0 or r.h <= 0 then return end
@@ -866,6 +1693,16 @@ _gfx_vec_render:
         spec.border_color = 0
         spec.highlight_color = 0
         _gfx_draw_rounded(s, &spec)
+    end
+
+    function draw_switch(s: *blit.BlitSurface, x_pt: i32, y_pt: i32, q: u32, is_on: bool, sw_c: u32)
+        local r: BoxRect
+        set_rect(&r, sc(x_pt, q), sc(y_pt, q), sc1(42, q), sc1(22, q))
+        draw_card(s, &r, sc1(11, q), sw_c, 0x28000000, 0)
+        local kx: i32 = x_pt + 2
+        if is_on then kx = x_pt + 22 end
+        set_rect(&r, sc(kx, q), sc(y_pt + 2, q), sc1(18, q), sc1(18, q))
+        draw_card(s, &r, sc1(9, q), 0xFFFFFFFF, 0x24000000, 0)
     end
 
     function draw_text(env: *const RenderEnv, r: *const BoxRect, ts: *const TextStyle, ptr: *const u8, len: u64)
@@ -916,7 +1753,9 @@ _gfx_vec_render:
         end
         local entry: vec.PackEntry
         if _gfx_pack_find(env.icons_pack, env.icons_len, name, nlen, &entry) ~= 0 then
-            return
+            if _gfx_pack_find(env.icons_pack, env.icons_len, "application-default-icon", 24, &entry) ~= 0 then
+                return
+            end
         end
         local rspec: vec.RenderSpec
         rspec.src_ptr = entry.payload_ptr
@@ -941,12 +1780,9 @@ _gfx_vec_render:
         _gfx_vec_render(env.surface, &rspec)
     end
 
-    function set_rect(r: *BoxRect, x: i32, y: i32, w: i32, h: i32)
-        r.x = x
-        r.y = y
-        r.w = w
-        r.h = h
-    end
+    // ========================================================================
+    // Popover 1: Dynamic Applications Menu (Grid / Category + Keyboard Nav)
+    // ========================================================================
 
     function render_launcher_card(st: *const PanelState, env: *const RenderEnv)
         local q: u32 = st.scale_q16
@@ -960,6 +1796,8 @@ _gfx_vec_render:
         local fg_muted: u32 = 0xFF7E8087
         local entry_bg: u32 = 0xFFFFFFFF
         local entry_bd: u32 = 0x30000000
+        local pill_bg: u32 = 0xFFEAEAEA
+        local div_c: u32 = 0x1E000000
         local hover_bg: u32 = 0x1E000000 | (accent500 & 0x00FFFFFF)
         if is_dark then
             bg = 0xFA2C2C2C
@@ -969,29 +1807,53 @@ _gfx_vec_render:
             fg_muted = 0xFF9E9E9E
             entry_bg = 0xFF1E1E1E
             entry_bd = 0x55000000
-            hover_bg = 0x30000000 | (accent500 & 0x00FFFFFF)
+            pill_bg = 0xFF3A3A3A
+            div_c = 0x24FFFFFF
+            hover_bg = 0x34000000 | (accent500 & 0x00FFFFFF)
         end
 
         local r: BoxRect
         local ts: TextStyle
         ts.scale_q16 = q
 
-        // Card container
+        // Card container + top caret indicator
+        set_rect(&r, sc(LAUNCHER_X + 36, q), sc(LAUNCHER_Y - 4, q), sc1(12, q), sc1(6, q))
+        fill_box(env.surface, &r, sc1(2, q), bg)
         set_rect(&r, sc(LAUNCHER_X, q), sc(LAUNCHER_Y, q), sc1(LAUNCHER_W, q), sc1(LAUNCHER_H, q))
         draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
 
+        // Top row: Grid | Category segmented ModeButtons
+        local vx: i32 = LAUNCHER_X + 14
+        local vy: i32 = LAUNCHER_Y + 12
+        set_rect(&r, sc(vx, q), sc(vy, q), sc1(60, q), sc1(28, q))
+        draw_card(env.surface, &r, sc1(5, q), pill_bg, entry_bd, 0)
+        if st.launcher_view == 0 then
+            set_rect(&r, sc(vx + 1, q), sc(vy + 1, q), sc1(29, q), sc1(26, q))
+            fill_box(env.surface, &r, sc1(4, q), accent500)
+        else
+            set_rect(&r, sc(vx + 30, q), sc(vy + 1, q), sc1(29, q), sc1(26, q))
+            fill_box(env.surface, &r, sc1(4, q), accent500)
+        end
+        local gc: u32 = fg
+        local lc: u32 = fg
+        if st.launcher_view == 0 then gc = 0xFFFFFFFF else lc = 0xFFFFFFFF end
+        set_rect(&r, sc(vx + 7, q), sc(vy + 6, q), sc1(16, q), sc1(16, q))
+        draw_icon(env, &r, "view-grid-symbolic", 18, gc)
+        set_rect(&r, sc(vx + 37, q), sc(vy + 6, q), sc1(16, q), sc1(16, q))
+        draw_icon(env, &r, "view-list-symbolic", 18, lc)
+
         // Search input box
-        local sx: i32 = sc(LAUNCHER_X + 16, q)
-        local sy: i32 = sc(LAUNCHER_Y + 14, q)
-        local sw: i32 = sc1(LAUNCHER_W - 32, q)
-        local sh: i32 = sc1(30, q)
+        local sx: i32 = sc(LAUNCHER_X + 84, q)
+        local sy: i32 = sc(vy, q)
+        local sw: i32 = sc1(LAUNCHER_W - 98, q)
+        local sh: i32 = sc1(28, q)
         set_rect(&r, sx, sy, sw, sh)
         draw_card(env.surface, &r, sc1(5, q), entry_bg, entry_bd, 0)
 
-        set_rect(&r, sx + sc(8, q), sy + sc(7, q), sc1(16, q), sc1(16, q))
+        set_rect(&r, sx + sc(8, q), sy + sc(6, q), sc1(16, q), sc1(16, q))
         draw_icon(env, &r, "system-search-symbolic", 22, fg_muted)
 
-        set_rect(&r, sx + sc(30, q), sy, sw - sc(36, q), sh)
+        set_rect(&r, sx + sc(28, q), sy, sw - sc(34, q), sh)
         ts.face = font.FACE_SANS_REGULAR as u32
         ts.size_pt = 13
         ts.flags = 0
@@ -1003,34 +1865,517 @@ _gfx_vec_render:
             draw_text(env, &r, &ts, "Search Applications...", 22)
         end
 
-        // 3x2 App Grid
-        local gx0: i32 = LAUNCHER_X + 16
-        local gy0: i32 = LAUNCHER_Y + 62
-        local vis: u32 = 0
-        local i: u32 = 0
-        ts.face = font.FACE_SANS_MEDIUM as u32
-        ts.size_pt = 12
-        ts.fg = fg
-        ts.flags = 2
-        while i < APP_COUNT do
-            if app_matches_search(st, i) then
-                local row: i32 = _gfx_udiv64(vis as u64, 3) as i32
-                local col: i32 = (vis as i32) - row * 3
-                local tx: i32 = gx0 + col * 136
-                local ty: i32 = gy0 + row * 124
-                if st.hover_zone == (ZONE_APP_BASE + (i as i32)) then
-                    set_rect(&r, sc(tx, q), sc(ty, q), sc1(128, q), sc1(114, q))
-                    fill_box(env.surface, &r, sc1(8, q), hover_bg)
+        if st.launcher_view == 0 then
+            // Grid View (3x3 paged)
+            local gx0: i32 = LAUNCHER_X + 16
+            local gy0: i32 = LAUNCHER_Y + 54
+            local page_start: u32 = st.launcher_page * 9
+            local vis: u32 = 0
+            local i: u32 = 0
+            ts.face = font.FACE_SANS_MEDIUM as u32
+            ts.size_pt = 12
+            ts.fg = fg
+            ts.flags = 2
+            while i < st.catalog_count do
+                if app_matches_filter(st, i) then
+                    if vis >= page_start and vis < (page_start + 9) then
+                        local slot: u32 = vis - page_start
+                        local row: i32 = _gfx_udiv64(slot as u64, 3) as i32
+                        local col: i32 = (slot as i32) - row * 3
+                        local tx: i32 = gx0 + col * 142
+                        local ty: i32 = gy0 + row * 106
+                        local is_sel: bool = (st.hover_zone == (ZONE_APP_BASE + (i as i32))) or (st.selected_idx == (vis as i32))
+                        if is_sel then
+                            set_rect(&r, sc(tx, q), sc(ty, q), sc1(136, q), sc1(98, q))
+                            draw_card(env.surface, &r, sc1(8, q), hover_bg, 0x44000000 | (accent500 & 0x00FFFFFF), 0)
+                        end
+                        set_rect(&r, sc(tx + 46, q), sc(ty + 10, q), sc1(44, q), sc1(44, q))
+                        draw_icon(env, &r, &st.catalog[i].icon[0], st.catalog[i].icon_len as u64, fg)
+                        set_rect(&r, sc(tx + 4, q), sc(ty + 62, q), sc1(128, q), sc1(26, q))
+                        draw_text(env, &r, &ts, &st.catalog[i].name[0], st.catalog[i].name_len as u64)
+                    end
+                    vis += 1
                 end
-                set_rect(&r, sc(tx + 40, q), sc(ty + 14, q), sc1(48, q), sc1(48, q))
-                draw_icon(env, &r, app_icon_ptr(i), app_icon_len(i) as u64, fg)
-                set_rect(&r, sc(tx, q), sc(ty + 74, q), sc1(128, q), sc1(26, q))
-                draw_text(env, &r, &ts, app_name_ptr(i), app_name_len(i) as u64)
-                vis += 1
+                i += 1
             end
-            i += 1
+            // Pagination dots when > 9 apps
+            if vis > 9 then
+                local pages: u32 = (_gfx_udiv64((vis + 8) as u64, 9)) as u32
+                if pages > 3 then pages = 3 end
+                local px0: i32 = LAUNCHER_X + ((LAUNCHER_W - (pages as i32) * 20) >> 1)
+                local pi: u32 = 0
+                while pi < pages do
+                    local dc: u32 = div_c
+                    if pi == st.launcher_page then dc = accent500 end
+                    set_rect(&r, sc(px0 + (pi as i32) * 20 + 4, q), sc(LAUNCHER_Y + 375, q), sc1(8, q), sc1(8, q))
+                    fill_box(env.surface, &r, sc1(4, q), dc)
+                    pi += 1
+                end
+            end
+        else
+            // Category View: left sidebar + hairline divider + right list
+            set_rect(&r, sc(LAUNCHER_X + 132, q), sc(LAUNCHER_Y + 52, q), sc1(1, q), sc1(LAUNCHER_H - 64, q))
+            fill_box(env.surface, &r, 0, div_c)
+
+            local ci: u32 = 0
+            while ci < CAT_COUNT do
+                local cy: i32 = LAUNCHER_Y + 54 + (ci as i32) * 34
+                local c_act: bool = (st.launcher_cat == ci)
+                local c_hov: bool = (st.hover_zone == (ZONE_CAT_BASE + (ci as i32)))
+                if c_act then
+                    set_rect(&r, sc(LAUNCHER_X + 14, q), sc(cy, q), sc1(112, q), sc1(30, q))
+                    fill_box(env.surface, &r, sc1(6, q), accent500)
+                elseif c_hov then
+                    set_rect(&r, sc(LAUNCHER_X + 14, q), sc(cy, q), sc1(112, q), sc1(30, q))
+                    fill_box(env.surface, &r, sc1(6, q), hover_bg)
+                end
+                ts.face = font.FACE_SANS_MEDIUM as u32
+                ts.size_pt = 12
+                ts.flags = 0
+                if c_act then ts.fg = 0xFFFFFFFF else ts.fg = fg end
+                set_rect(&r, sc(LAUNCHER_X + 24, q), sc(cy, q), sc1(96, q), sc1(30, q))
+                draw_text(env, &r, &ts, cat_label_ptr(ci), cat_label_len(ci) as u64)
+                ci += 1
+            end
+
+            // Right scrollable list (up to 7 rows)
+            local vis: u32 = 0
+            local i: u32 = 0
+            while i < st.catalog_count and vis < 7 do
+                if app_matches_filter(st, i) then
+                    local ry: i32 = LAUNCHER_Y + 54 + (vis as i32) * 44
+                    local is_sel: bool = (st.hover_zone == (ZONE_APP_BASE + (i as i32))) or (st.selected_idx == (vis as i32))
+                    if is_sel then
+                        set_rect(&r, sc(LAUNCHER_X + 140, q), sc(ry, q), sc1(LAUNCHER_W - 154, q), sc1(40, q))
+                        fill_box(env.surface, &r, sc1(6, q), hover_bg)
+                    end
+                    set_rect(&r, sc(LAUNCHER_X + 148, q), sc(ry + 6, q), sc1(28, q), sc1(28, q))
+                    draw_icon(env, &r, &st.catalog[i].icon[0], st.catalog[i].icon_len as u64, fg)
+
+                    ts.face = font.FACE_SANS_SEMIBOLD as u32
+                    ts.size_pt = 13
+                    ts.fg = fg
+                    ts.flags = 0
+                    set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 2, q), sc1(240, q), sc1(20, q))
+                    draw_text(env, &r, &ts, &st.catalog[i].name[0], st.catalog[i].name_len as u64)
+
+                    ts.face = font.FACE_SANS_REGULAR as u32
+                    ts.size_pt = 11
+                    ts.fg = fg_muted
+                    set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 20, q), sc1(240, q), sc1(16, q))
+                    draw_text(env, &r, &ts, &st.catalog[i].category[0], st.catalog[i].cat_len as u64)
+                    vis += 1
+                end
+                i += 1
+            end
         end
     end
+
+    // ========================================================================
+    // Popover 2: Center Gregorian Date & Time Calendar Dropdown
+    // ========================================================================
+
+    function render_calendar_card(st: *const PanelState, env: *const RenderEnv)
+        local q: u32 = st.scale_q16
+        local cx: i32 = cal_card_x(st)
+        local is_dark: bool = (st.theme == (color.THEME_DARK as u32))
+        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+
+        local bg: u32 = 0xFAF7F7F7
+        local border_c: u32 = 0x38000000
+        local hi_c: u32 = 0xB8FFFFFF
+        local fg: u32 = 0xFF2E3436
+        local fg_muted: u32 = 0xFF7E8087
+        local pill_bg: u32 = 0xFFEAEAEA
+        local div_c: u32 = 0x20000000
+        local hover_bg: u32 = 0x1E000000 | (accent500 & 0x00FFFFFF)
+        if is_dark then
+            bg = 0xFA2C2C2C
+            border_c = 0x70000000
+            hi_c = 0x20FFFFFF
+            fg = 0xFFF2F2F2
+            fg_muted = 0xFF9E9E9E
+            pill_bg = 0xFF3A3A3A
+            div_c = 0x24FFFFFF
+            hover_bg = 0x30000000 | (accent500 & 0x00FFFFFF)
+        end
+
+        local r: BoxRect
+        local ts: TextStyle
+        ts.scale_q16 = q
+
+        // Top caret centered under clock + card container
+        set_rect(&r, sc(cx + (CAL_W >> 1) - 6, q), sc(CAL_Y - 4, q), sc1(12, q), sc1(6, q))
+        fill_box(env.surface, &r, sc1(2, q), bg)
+        set_rect(&r, sc(cx, q), sc(CAL_Y, q), sc1(CAL_W, q), sc1(CAL_H, q))
+        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+
+        // Header: < | Month Year | > | Today
+        if st.hover_zone == ZONE_CAL_PREV then
+            set_rect(&r, sc(cx + 14, q), sc(CAL_Y + 14, q), sc1(28, q), sc1(26, q))
+            fill_box(env.surface, &r, sc1(5, q), hover_bg)
+        end
+        set_rect(&r, sc(cx + 20, q), sc(CAL_Y + 19, q), sc1(16, q), sc1(16, q))
+        draw_icon(env, &r, "go-previous-symbolic", 20, fg)
+
+        // Build "December 2026"
+        local hdr_buf: [24]u8
+        local mn_p: *const u8 = month_name_ptr(st.cal_month)
+        local mn_l: u32 = month_name_len(st.cal_month)
+        local p: u32 = copy_bytes(&hdr_buf[0], 24, mn_p, mn_l)
+        if p < 22 then
+            hdr_buf[p] = 32
+            p += 1
+        end
+        p = format_u32_buf(&hdr_buf[0], p, 23, st.cal_year)
+        hdr_buf[p] = 0
+
+        ts.face = font.FACE_SANS_SEMIBOLD as u32
+        ts.size_pt = 13
+        ts.fg = fg
+        ts.flags = 2
+        set_rect(&r, sc(cx + 42, q), sc(CAL_Y + 14, q), sc1(152, q), sc1(26, q))
+        draw_text(env, &r, &ts, &hdr_buf[0], p as u64)
+
+        if st.hover_zone == ZONE_CAL_NEXT then
+            set_rect(&r, sc(cx + 196, q), sc(CAL_Y + 14, q), sc1(28, q), sc1(26, q))
+            fill_box(env.surface, &r, sc1(5, q), hover_bg)
+        end
+        set_rect(&r, sc(cx + 202, q), sc(CAL_Y + 19, q), sc1(16, q), sc1(16, q))
+        draw_icon(env, &r, "go-next-symbolic", 16, fg)
+
+        local tbg: u32 = pill_bg
+        if st.hover_zone == ZONE_CAL_TODAY then tbg = hover_bg end
+        set_rect(&r, sc(cx + 230, q), sc(CAL_Y + 15, q), sc1(56, q), sc1(24, q))
+        draw_card(env.surface, &r, sc1(5, q), tbg, 0x20000000, 0)
+        ts.face = font.FACE_SANS_MEDIUM as u32
+        ts.size_pt = 11
+        ts.fg = fg
+        ts.flags = 2
+        draw_text(env, &r, &ts, "Today", 5)
+
+        // Weekday headers: Su Mo Tu We Th Fr Sa
+        ts.face = font.FACE_SANS_SEMIBOLD as u32
+        ts.size_pt = 11
+        ts.fg = fg_muted
+        ts.flags = 2
+        local wds: *const u8 = "SuMoTuWeThFrSa"
+        local wd: i32 = 0
+        while wd < 7 do
+            set_rect(&r, sc(cx + 18 + wd * 38, q), sc(CAL_Y + 48, q), sc1(36, q), sc1(18, q))
+            draw_text(env, &r, &ts, &wds[wd * 2], 2)
+            wd += 1
+        end
+
+        // Month day cells
+        local first_dow: u32 = day_of_week(st.cal_year, st.cal_month, 1)
+        local dim: u32 = days_in_month(st.cal_year, st.cal_month)
+        local day_buf: [4]u8
+        local d: u32 = 1
+        while d <= dim do
+            local cell: u32 = first_dow + (d - 1)
+            local row: i32 = _gfx_udiv64(cell as u64, 7) as i32
+            local col: i32 = (cell as i32) - row * 7
+            local dx: i32 = cx + 18 + col * 38
+            local dy: i32 = CAL_Y + 70 + row * 30
+
+            local is_today: bool = (st.cal_year == 2026 and st.cal_month == 12 and d == st.cal_today_day)
+            local is_sel: bool = (d == st.cal_selected_day)
+            local is_hov: bool = (st.hover_zone == (ZONE_CAL_DAY_BASE + ((d - 1) as i32)))
+
+            if is_today or is_sel then
+                set_rect(&r, sc(dx + 4, q), sc(dy + 1, q), sc1(28, q), sc1(26, q))
+                fill_box(env.surface, &r, sc1(13, q), accent500)
+                ts.fg = 0xFFFFFFFF
+                ts.face = font.FACE_SANS_BOLD as u32
+            else
+                if is_hov then
+                    set_rect(&r, sc(dx + 4, q), sc(dy + 1, q), sc1(28, q), sc1(26, q))
+                    fill_box(env.surface, &r, sc1(13, q), hover_bg)
+                end
+                ts.fg = fg
+                ts.face = font.FACE_SANS_REGULAR as u32
+            end
+            local dl: u32 = format_u32_buf(&day_buf[0], 0, 3, d)
+            day_buf[dl] = 0
+            ts.size_pt = 12
+            ts.flags = 2
+            set_rect(&r, sc(dx, q), sc(dy, q), sc1(36, q), sc1(28, q))
+            draw_text(env, &r, &ts, &day_buf[0], dl as u64)
+            d += 1
+        end
+
+        // Footer divider + Uptime + System Settings...
+        set_rect(&r, sc(cx + 14, q), sc(CAL_Y + 264, q), sc1(CAL_W - 28, q), sc1(1, q))
+        fill_box(env.surface, &r, 0, div_c)
+
+        local up_buf: [20]u8
+        local up_p: u32 = copy_bytes(&up_buf[0], 20, "Uptime ", 7)
+        up_p = format_u32_buf(&up_buf[0], up_p, 18, st.clock_minute)
+        up_buf[up_p] = 109 // 'm'
+        up_p += 1
+        up_buf[up_p] = 0
+        ts.face = font.FACE_SANS_REGULAR as u32
+        ts.size_pt = 12
+        ts.fg = fg_muted
+        ts.flags = 0
+        set_rect(&r, sc(cx + 16, q), sc(CAL_Y + 274, q), sc1(110, q), sc1(28, q))
+        draw_text(env, &r, &ts, &up_buf[0], up_p as u64)
+
+        if st.hover_zone == ZONE_CAL_SETTINGS then
+            set_rect(&r, sc(cx + 140, q), sc(CAL_Y + 274, q), sc1(146, q), sc1(28, q))
+            fill_box(env.surface, &r, sc1(5, q), hover_bg)
+        end
+        ts.face = font.FACE_SANS_MEDIUM as u32
+        ts.fg = accent500
+        ts.flags = 2
+        set_rect(&r, sc(cx + 140, q), sc(CAL_Y + 274, q), sc1(146, q), sc1(28, q))
+        draw_text(env, &r, &ts, "System Settings...", 18)
+    end
+
+    // ========================================================================
+    // Popover 3: Network Indicator Dropdown
+    // ========================================================================
+
+    function render_network_card(st: *const PanelState, env: *const RenderEnv)
+        local q: u32 = st.scale_q16
+        local nx: i32 = net_card_x(st)
+        local is_dark: bool = (st.theme == (color.THEME_DARK as u32))
+        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+        local green500: u32 = _gfx_accent_shade(color.ACCENT_GREEN as u32, color.SHADE_500 as u32)
+
+        local bg: u32 = 0xFAF7F7F7
+        local border_c: u32 = 0x38000000
+        local hi_c: u32 = 0xB8FFFFFF
+        local fg: u32 = 0xFF2E3436
+        local fg_muted: u32 = 0xFF7E8087
+        local track_off: u32 = 0xFFD4D4D4
+        local card_bg: u32 = 0xFFF0F0F0
+        local div_c: u32 = 0x20000000
+        local hover_bg: u32 = 0x1E000000 | (accent500 & 0x00FFFFFF)
+        if is_dark then
+            bg = 0xFA2C2C2C
+            border_c = 0x70000000
+            hi_c = 0x20FFFFFF
+            fg = 0xFFF2F2F2
+            fg_muted = 0xFF9E9E9E
+            track_off = 0xFF4D4D4D
+            card_bg = 0xFF232323
+            div_c = 0x24FFFFFF
+            hover_bg = 0x30000000 | (accent500 & 0x00FFFFFF)
+        end
+
+        local r: BoxRect
+        local ts: TextStyle
+        ts.scale_q16 = q
+
+        set_rect(&r, sc(nx, q), sc(NET_Y, q), sc1(NET_W, q), sc1(NET_H, q))
+        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+
+        // Status dot + "Wired Ethernet" + Connected/Offline switch
+        local dot_c: u32 = green500
+        if st.net_offline ~= 0 then dot_c = fg_muted end
+        set_rect(&r, sc(nx + 16, q), sc(NET_Y + 26, q), sc1(10, q), sc1(10, q))
+        fill_box(env.surface, &r, sc1(5, q), dot_c)
+
+        ts.face = font.FACE_SANS_SEMIBOLD as u32
+        ts.size_pt = 13
+        ts.fg = fg
+        ts.flags = 0
+        set_rect(&r, sc(nx + 32, q), sc(NET_Y + 14, q), sc1(160, q), sc1(34, q))
+        draw_text(env, &r, &ts, "Wired Ethernet", 14)
+
+        local net_swc: u32 = track_off
+        if st.net_offline == 0 then net_swc = accent500 end
+        draw_switch(env.surface, nx + NET_W - 58, NET_Y + 20, q, st.net_offline == 0, net_swc)
+
+        // Connection info box
+        set_rect(&r, sc(nx + 14, q), sc(NET_Y + 54, q), sc1(NET_W - 28, q), sc1(70, q))
+        draw_card(env.surface, &r, sc1(6, q), card_bg, 0x1A000000, 0)
+
+        ts.face = font.FACE_SANS_REGULAR as u32
+        ts.size_pt = 12
+        ts.fg = fg_muted
+        set_rect(&r, sc(nx + 24, q), sc(NET_Y + 60, q), sc1(224, q), sc1(20, q))
+        if st.net_offline == 0 then
+            draw_text(env, &r, &ts, "Interface: virtio-net0 (Connected)", 34)
+            set_rect(&r, sc(nx + 24, q), sc(NET_Y + 80, q), sc1(224, q), sc1(20, q))
+            draw_text(env, &r, &ts, "IPv4: 10.0.2.15", 15)
+            set_rect(&r, sc(nx + 24, q), sc(NET_Y + 100, q), sc1(224, q), sc1(20, q))
+            draw_text(env, &r, &ts, "Gateway: 10.0.2.2", 17)
+        else
+            draw_text(env, &r, &ts, "Interface: virtio-net0 (Offline)", 32)
+            set_rect(&r, sc(nx + 24, q), sc(NET_Y + 84, q), sc1(224, q), sc1(20, q))
+            draw_text(env, &r, &ts, "Networking is disabled.", 23)
+        end
+
+        // Divider + Network Settings...
+        set_rect(&r, sc(nx + 14, q), sc(NET_Y + 132, q), sc1(NET_W - 28, q), sc1(1, q))
+        fill_box(env.surface, &r, 0, div_c)
+
+        if st.hover_zone == ZONE_NET_SETTINGS then
+            set_rect(&r, sc(nx + 14, q), sc(NET_Y + 138, q), sc1(NET_W - 28, q), sc1(30, q))
+            fill_box(env.surface, &r, sc1(5, q), hover_bg)
+        end
+        set_rect(&r, sc(nx + 22, q), sc(NET_Y + 145, q), sc1(16, q), sc1(16, q))
+        draw_icon(env, &r, "preferences-system-symbolic", 27, fg_muted)
+        ts.face = font.FACE_SANS_MEDIUM as u32
+        ts.size_pt = 13
+        ts.fg = fg
+        set_rect(&r, sc(nx + 44, q), sc(NET_Y + 138, q), sc1(200, q), sc1(30, q))
+        draw_text(env, &r, &ts, "Network Settings...", 19)
+    end
+
+    // ========================================================================
+    // Popover 4: Notifications Indicator Dropdown & Floating Toast Card
+    // ========================================================================
+
+    function render_notif_card(st: *const PanelState, env: *const RenderEnv)
+        local q: u32 = st.scale_q16
+        local fx: i32 = notif_card_x(st)
+        local is_dark: bool = (st.theme == (color.THEME_DARK as u32))
+        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+
+        local bg: u32 = 0xFAF7F7F7
+        local border_c: u32 = 0x38000000
+        local hi_c: u32 = 0xB8FFFFFF
+        local fg: u32 = 0xFF2E3436
+        local fg_muted: u32 = 0xFF7E8087
+        local track_off: u32 = 0xFFD4D4D4
+        local item_bg: u32 = 0xFFFFFFFF
+        local div_c: u32 = 0x20000000
+        local hover_bg: u32 = 0x1E000000 | (accent500 & 0x00FFFFFF)
+        if is_dark then
+            bg = 0xFA2C2C2C
+            border_c = 0x70000000
+            hi_c = 0x20FFFFFF
+            fg = 0xFFF2F2F2
+            fg_muted = 0xFF9E9E9E
+            track_off = 0xFF4D4D4D
+            item_bg = 0xFF232323
+            div_c = 0x24FFFFFF
+            hover_bg = 0x30000000 | (accent500 & 0x00FFFFFF)
+        end
+
+        local r: BoxRect
+        local ts: TextStyle
+        ts.scale_q16 = q
+
+        set_rect(&r, sc(fx, q), sc(NOTIF_Y, q), sc1(NOTIF_W, q), sc1(NOTIF_H, q))
+        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+
+        // Top row: Do Not Disturb switch
+        ts.face = font.FACE_SANS_SEMIBOLD as u32
+        ts.size_pt = 13
+        ts.fg = fg
+        ts.flags = 0
+        set_rect(&r, sc(fx + 16, q), sc(NOTIF_Y + 14, q), sc1(180, q), sc1(34, q))
+        draw_text(env, &r, &ts, "Do Not Disturb", 14)
+        local dnd_swc: u32 = track_off
+        if st.dnd_enabled ~= 0 then dnd_swc = accent500 end
+        draw_switch(env.surface, fx + NOTIF_W - 58, NOTIF_Y + 20, q, st.dnd_enabled ~= 0, dnd_swc)
+
+        set_rect(&r, sc(fx + 14, q), sc(NOTIF_Y + 52, q), sc1(NOTIF_W - 28, q), sc1(1, q))
+        fill_box(env.surface, &r, 0, div_c)
+
+        if st.notif_count == 0 then
+            set_rect(&r, sc(fx + (NOTIF_W >> 1) - 16, q), sc(NOTIF_Y + 104, q), sc1(32, q), sc1(32, q))
+            draw_icon(env, &r, "notification-symbolic", 21, fg_muted)
+            ts.face = font.FACE_SANS_MEDIUM as u32
+            ts.size_pt = 13
+            ts.fg = fg_muted
+            ts.flags = 2
+            set_rect(&r, sc(fx + 16, q), sc(NOTIF_Y + 144, q), sc1(NOTIF_W - 32, q), sc1(24, q))
+            draw_text(env, &r, &ts, "No Notifications", 16)
+        else
+            local show: u32 = st.notif_count
+            if show > 3 then show = 3 end
+            local ni: u32 = 0
+            while ni < show do
+                local ny: i32 = NOTIF_Y + 60 + (ni as i32) * 52
+                set_rect(&r, sc(fx + 14, q), sc(ny, q), sc1(NOTIF_W - 28, q), sc1(46, q))
+                draw_card(env.surface, &r, sc1(6, q), item_bg, 0x1E000000, 0)
+                set_rect(&r, sc(fx + 22, q), sc(ny + 11, q), sc1(24, q), sc1(24, q))
+                draw_icon(env, &r, &st.notifs[ni].icon[0], st.notifs[ni].icon_len as u64, fg)
+
+                ts.face = font.FACE_SANS_SEMIBOLD as u32
+                ts.size_pt = 12
+                ts.fg = fg
+                ts.flags = 0
+                set_rect(&r, sc(fx + 54, q), sc(ny + 5, q), sc1(NOTIF_W - 74, q), sc1(18, q))
+                draw_text(env, &r, &ts, &st.notifs[ni].title[0], st.notifs[ni].title_len as u64)
+
+                ts.face = font.FACE_SANS_REGULAR as u32
+                ts.size_pt = 11
+                ts.fg = fg_muted
+                set_rect(&r, sc(fx + 54, q), sc(ny + 23, q), sc1(NOTIF_W - 74, q), sc1(18, q))
+                draw_text(env, &r, &ts, &st.notifs[ni].body[0], st.notifs[ni].body_len as u64)
+                ni += 1
+            end
+        end
+
+        // Footer divider + Clear All button
+        set_rect(&r, sc(fx + 14, q), sc(NOTIF_Y + 224, q), sc1(NOTIF_W - 28, q), sc1(1, q))
+        fill_box(env.surface, &r, 0, div_c)
+
+        if st.notif_count > 0 and st.hover_zone == ZONE_NOTIF_CLEAR then
+            set_rect(&r, sc(fx + 14, q), sc(NOTIF_Y + 230, q), sc1(NOTIF_W - 28, q), sc1(30, q))
+            fill_box(env.surface, &r, sc1(5, q), hover_bg)
+        end
+        ts.face = font.FACE_SANS_MEDIUM as u32
+        ts.size_pt = 12
+        ts.flags = 2
+        if st.notif_count > 0 then ts.fg = fg else ts.fg = fg_muted end
+        set_rect(&r, sc(fx + 14, q), sc(NOTIF_Y + 230, q), sc1(NOTIF_W - 28, q), sc1(30, q))
+        draw_text(env, &r, &ts, "Clear All", 9)
+    end
+
+    function render_toast_card(st: *const PanelState, env: *const RenderEnv)
+        if st.notif_count == 0 then return end
+        local q: u32 = st.scale_q16
+        local tx: i32 = toast_card_x(st)
+        local is_dark: bool = (st.theme == (color.THEME_DARK as u32))
+
+        local bg: u32 = 0xFAFFFFFF
+        local border_c: u32 = 0x38000000
+        local hi_c: u32 = 0xC0FFFFFF
+        local fg: u32 = 0xFF2E3436
+        local fg_muted: u32 = 0xFF666666
+        if is_dark then
+            bg = 0xFA2C2C2C
+            border_c = 0x78000000
+            hi_c = 0x24FFFFFF
+            fg = 0xFFF2F2F2
+            fg_muted = 0xFFAAAAAA
+        end
+
+        local r: BoxRect
+        local ts: TextStyle
+        ts.scale_q16 = q
+
+        set_rect(&r, sc(tx, q), sc(TOAST_Y, q), sc1(TOAST_W, q), sc1(TOAST_H, q))
+        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+
+        set_rect(&r, sc(tx + 14, q), sc(TOAST_Y + 19, q), sc1(32, q), sc1(32, q))
+        draw_icon(env, &r, &st.notifs[0].icon[0], st.notifs[0].icon_len as u64, fg)
+
+        ts.face = font.FACE_SANS_SEMIBOLD as u32
+        ts.size_pt = 13
+        ts.fg = fg
+        ts.flags = 0
+        set_rect(&r, sc(tx + 56, q), sc(TOAST_Y + 12, q), sc1(TOAST_W - 68, q), sc1(22, q))
+        draw_text(env, &r, &ts, &st.notifs[0].title[0], st.notifs[0].title_len as u64)
+
+        ts.face = font.FACE_SANS_REGULAR as u32
+        ts.size_pt = 12
+        ts.fg = fg_muted
+        set_rect(&r, sc(tx + 56, q), sc(TOAST_Y + 36, q), sc1(TOAST_W - 68, q), sc1(22, q))
+        draw_text(env, &r, &ts, &st.notifs[0].body[0], st.notifs[0].body_len as u64)
+    end
+
+    // ========================================================================
+    // Popover 5: Quick Settings & Session Indicator (Preserves E2E Coords!)
+    // ========================================================================
 
     function render_quick_card(st: *const PanelState, env: *const RenderEnv)
         local q: u32 = st.scale_q16
@@ -1065,26 +2410,18 @@ _gfx_vec_render:
         set_rect(&r, sc(qx, q), sc(QUICK_Y, q), sc1(QUICK_W, q), sc1(QUICK_H, q))
         draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
 
-        // Row 1: Dark Style toggle
+        // Row 1: Dark Style toggle (y=46..82 -> E2E click at (966, 62))
         ts.face = font.FACE_SANS_SEMIBOLD as u32
         ts.size_pt = 13
         ts.fg = fg
         ts.flags = 0
         set_rect(&r, sc(qx + 16, q), sc(QUICK_Y + 14, q), sc1(160, q), sc1(34, q))
         draw_text(env, &r, &ts, "Dark Style", 10)
+        local dk_swc: u32 = track_off
+        if is_dark then dk_swc = accent500 end
+        draw_switch(env.surface, qx + QUICK_W - 58, QUICK_Y + 20, q, is_dark, dk_swc)
 
-        local sw_x: i32 = qx + QUICK_W - 58
-        local sw_y: i32 = QUICK_Y + 20
-        local sw_c: u32 = track_off
-        if is_dark then sw_c = accent500 end
-        set_rect(&r, sc(sw_x, q), sc(sw_y, q), sc1(42, q), sc1(22, q))
-        draw_card(env.surface, &r, sc1(11, q), sw_c, 0x28000000, 0)
-        local knob_x: i32 = sw_x + 2
-        if is_dark then knob_x = sw_x + 22 end
-        set_rect(&r, sc(knob_x, q), sc(sw_y + 2, q), sc1(18, q), sc1(18, q))
-        draw_card(env.surface, &r, sc1(9, q), 0xFFFFFFFF, 0x24000000, 0)
-
-        // Row 2: Accent Color (8 Aqua swatches)
+        // Row 2: Accent Color (8 Aqua swatches, y=112..134 -> E2E click at (806, 126))
         ts.face = font.FACE_SANS_MEDIUM as u32
         ts.size_pt = 11
         ts.fg = fg_muted
@@ -1107,7 +2444,7 @@ _gfx_vec_render:
         end
 
         // Row 3: Display Scale segmented pills (100% / 150% / 200%)
-        set_rect(&r, sc(qx + 16, q), sc(QUICK_Y + 116, q), sc1(160, q), sc1(18, q))
+        set_rect(&r, sc(qx + 16, q), sc(QUICK_Y + 110, q), sc1(160, q), sc1(16, q))
         draw_text(env, &r, &ts, "Display Scale", 13)
         ts.face = font.FACE_SANS_SEMIBOLD as u32
         ts.size_pt = 12
@@ -1115,7 +2452,7 @@ _gfx_vec_render:
         local si: i32 = 0
         while si < 3 do
             local sx: i32 = qx + 16 + si * 80
-            local sy: i32 = QUICK_Y + 140
+            local sy: i32 = QUICK_Y + 130
             local active: bool = false
             local lbl: *const u8 = "100%"
             if si == 0 then
@@ -1134,19 +2471,32 @@ _gfx_vec_render:
                 pbg = accent500
                 ts.fg = 0xFFFFFFFF
             end
-            set_rect(&r, sc(sx, q), sc(sy, q), sc1(74, q), sc1(28, q))
+            set_rect(&r, sc(sx, q), sc(sy, q), sc1(74, q), sc1(26, q))
             draw_card(env.surface, &r, sc1(6, q), pbg, 0x22000000, 0)
             draw_text(env, &r, &ts, lbl, 4)
             si += 1
         end
 
+        // Row 4: Night Light toggle
+        set_rect(&r, sc(qx + 16, q), sc(QUICK_Y + 166, q), sc1(16, q), sc1(16, q))
+        draw_icon(env, &r, "weather-clear-night-symbolic", 28, fg_muted)
+        ts.face = font.FACE_SANS_SEMIBOLD as u32
+        ts.size_pt = 12
+        ts.fg = fg
+        ts.flags = 0
+        set_rect(&r, sc(qx + 38, q), sc(QUICK_Y + 162, q), sc1(140, q), sc1(24, q))
+        draw_text(env, &r, &ts, "Night Light", 11)
+        local nl_swc: u32 = track_off
+        if st.night_light ~= 0 then nl_swc = accent500 end
+        draw_switch(env.surface, qx + QUICK_W - 58, QUICK_Y + 163, q, st.night_light ~= 0, nl_swc)
+
         // Divider hairline
-        set_rect(&r, sc(qx + 14, q), sc(QUICK_Y + 182, q), sc1(QUICK_W - 28, q), sc1(1, q))
+        set_rect(&r, sc(qx + 14, q), sc(QUICK_Y + 191, q), sc1(QUICK_W - 28, q), sc1(1, q))
         fill_box(env.surface, &r, 0, div_c)
 
-        // Row 4: Shut Down action button
+        // Row 5: Shut Down action button (y=228..264 -> E2E click at (848, 244))
         local sbx: i32 = qx + 14
-        local sby: i32 = QUICK_Y + 194
+        local sby: i32 = QUICK_Y + 198
         local sbw: i32 = QUICK_W - 28
         local sbh: i32 = 34
         local red500: u32 = _gfx_accent_shade(color.ACCENT_RED as u32, color.SHADE_500 as u32)
@@ -1164,6 +2514,74 @@ _gfx_vec_render:
         set_rect(&r, sc(sbx + 34, q), sc(sby, q), sc1(sbw - 40, q), sc1(sbh, q))
         draw_text(env, &r, &ts, "Shut Down...", 12)
     end
+
+    // ========================================================================
+    // Popover 6: Desktop Background Right-Click Context Menu
+    // ========================================================================
+
+    function render_desktop_menu(st: *const PanelState, env: *const RenderEnv)
+        local q: u32 = st.scale_q16
+        local mx: i32 = st.dmenu_x
+        local my: i32 = st.dmenu_y
+        local is_dark: bool = (st.theme == (color.THEME_DARK as u32))
+        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+
+        local bg: u32 = 0xFAF7F7F7
+        local border_c: u32 = 0x38000000
+        local hi_c: u32 = 0xB8FFFFFF
+        local fg: u32 = 0xFF2E3436
+        local div_c: u32 = 0x20000000
+        if is_dark then
+            bg = 0xFA2C2C2C
+            border_c = 0x70000000
+            hi_c = 0x20FFFFFF
+            fg = 0xFFF2F2F2
+            div_c = 0x24FFFFFF
+        end
+
+        local r: BoxRect
+        local ts: TextStyle
+        ts.scale_q16 = q
+        ts.face = font.FACE_SANS_MEDIUM as u32
+        ts.size_pt = 13
+        ts.flags = 0
+
+        set_rect(&r, sc(mx, q), sc(my, q), sc1(DMENU_W, q), sc1(DMENU_H, q))
+        draw_card(env.surface, &r, sc1(7, q), bg, border_c, hi_c)
+
+        local idx: i32 = 0
+        while idx < 4 do
+            local iy: i32 = my + 8 + idx * 32
+            if idx >= 2 then iy += 6 end
+            local is_hov: bool = (st.hover_zone == (ZONE_DMENU_BASE + idx))
+            if is_hov then
+                set_rect(&r, sc(mx + 6, q), sc(iy, q), sc1(DMENU_W - 12, q), sc1(30, q))
+                fill_box(env.surface, &r, sc1(5, q), accent500)
+                ts.fg = 0xFFFFFFFF
+            else
+                ts.fg = fg
+            end
+            set_rect(&r, sc(mx + 16, q), sc(iy, q), sc1(DMENU_W - 28, q), sc1(30, q))
+            if idx == 0 then
+                draw_text(env, &r, &ts, "Change Wallpaper...", 19)
+            elseif idx == 1 then
+                draw_text(env, &r, &ts, "Display Settings...", 19)
+            elseif idx == 2 then
+                draw_text(env, &r, &ts, "Open Terminal", 13)
+            else
+                draw_text(env, &r, &ts, "Open Files", 10)
+            end
+            idx += 1
+        end
+
+        // Separator between Settings and App actions
+        set_rect(&r, sc(mx + 12, q), sc(my + 74, q), sc1(DMENU_W - 24, q), sc1(1, q))
+        fill_box(env.surface, &r, 0, div_c)
+    end
+
+    // ========================================================================
+    // Main Panel Render Entrypoint
+    // ========================================================================
 
     export function render(st: *const PanelState, env: *const RenderEnv)
         local s: *blit.BlitSurface = env.surface
@@ -1207,31 +2625,70 @@ _gfx_vec_render:
         set_rect(&r, sc(14, q), 0, sc1(100, q), bar_h_px)
         draw_text(env, &r, &ts, "Applications", 12)
 
-        // 4. Center: Live clock ("Dec 8  HH:MM")
+        // 4. Center: Live clock ("Dec 8  HH:MM") with hover/open highlight pill
+        local cx_pt: i32 = st.width_pt >> 1
+        if st.hover_zone == ZONE_BAR_CLOCK or st.popover == POPOVER_CALENDAR then
+            set_rect(&r, sc(cx_pt - 68, q), sc(3, q), sc1(136, q), sc1(22, q))
+            fill_box(s, &r, sc1(5, q), 0x30FFFFFF)
+        end
         ts.flags = shadow_bit | 2
         set_rect(&r, 0, 0, w_px, bar_h_px)
         draw_text(env, &r, &ts, &st.clock_buf[0], st.clock_len as u64)
 
-        // 5. Right: Symbolic GVEC indicators (network-wired, notification, system-shutdown)
+        // 5. Right: Separate symbolic GVEC indicators (Network, Notifications, Quick Settings)
         local rx_pt: i32 = st.width_pt - 96
-        if st.hover_zone == ZONE_BAR_QUICK or st.popover == POPOVER_QUICK then
-            set_rect(&r, sc(rx_pt - 8, q), sc(3, q), sc1(100, q), sc1(22, q))
-            fill_box(s, &r, sc1(5, q), 0x30FFFFFF)
-        end
         local ico_sz: i32 = sc1(16, q)
         local ico_y: i32 = (bar_h_px - ico_sz) >> 1
+
+        if st.hover_zone == ZONE_BAR_NET or st.popover == POPOVER_NETWORK then
+            set_rect(&r, sc(rx_pt - 5, q), sc(3, q), sc1(26, q), sc1(22, q))
+            fill_box(s, &r, sc1(5, q), 0x30FFFFFF)
+        end
         set_rect(&r, sc(rx_pt, q), ico_y, ico_sz, ico_sz)
-        draw_icon(env, &r, "network-wired-symbolic", 22, 0xFFFFFFFF)
+        if st.net_offline ~= 0 then
+            draw_icon(env, &r, "network-offline-symbolic", 24, 0xA0FFFFFF)
+        else
+            draw_icon(env, &r, "network-wired-symbolic", 22, 0xFFFFFFFF)
+        end
+
+        if st.hover_zone == ZONE_BAR_NOTIF or st.popover == POPOVER_NOTIF then
+            set_rect(&r, sc(rx_pt + 23, q), sc(3, q), sc1(26, q), sc1(22, q))
+            fill_box(s, &r, sc1(5, q), 0x30FFFFFF)
+        end
         set_rect(&r, sc(rx_pt + 28, q), ico_y, ico_sz, ico_sz)
-        draw_icon(env, &r, "notification-symbolic", 21, 0xFFFFFFFF)
+        if st.dnd_enabled ~= 0 then
+            draw_icon(env, &r, "notification-disabled-symbolic", 30, 0xA0FFFFFF)
+        else
+            draw_icon(env, &r, "notification-symbolic", 21, 0xFFFFFFFF)
+            if st.notif_count > 0 then
+                local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+                set_rect(&r, sc(rx_pt + 40, q), sc(6, q), sc1(6, q), sc1(6, q))
+                fill_box(s, &r, sc1(3, q), accent500)
+            end
+        end
+
+        if st.hover_zone == ZONE_BAR_QUICK or st.popover == POPOVER_QUICK then
+            set_rect(&r, sc(rx_pt + 51, q), sc(3, q), sc1(26, q), sc1(22, q))
+            fill_box(s, &r, sc1(5, q), 0x30FFFFFF)
+        end
         set_rect(&r, sc(rx_pt + 56, q), ico_y, ico_sz, ico_sz)
         draw_icon(env, &r, "system-shutdown-symbolic", 24, 0xFFFFFFFF)
 
-        // 6. Optional Expanded Popover Card
+        // 6. Optional Expanded Popover Card or Transient Notification Toast
         if st.popover == POPOVER_LAUNCHER then
             render_launcher_card(st, env)
+        elseif st.popover == POPOVER_CALENDAR then
+            render_calendar_card(st, env)
+        elseif st.popover == POPOVER_NETWORK then
+            render_network_card(st, env)
+        elseif st.popover == POPOVER_NOTIF then
+            render_notif_card(st, env)
         elseif st.popover == POPOVER_QUICK then
             render_quick_card(st, env)
+        elseif st.popover == POPOVER_DESKTOP_MENU then
+            render_desktop_menu(st, env)
+        elseif st.toast_active ~= 0 then
+            render_toast_card(st, env)
         end
 
         // 7. Convert straight ARGB8888 surface to premultiplied ARGB8888 for Porygon FLAG_PREMUL_ALPHA

@@ -129,6 +129,8 @@ region rodata, alloc, align=8
     str_settings_dir:   byte "settings", 0
     str_desktop_toml:   byte "desktop.toml", 0
     str_desktop_path:   byte "settings/desktop.toml", 0
+    str_apps_dir:       byte "apps", 0
+    str_onboarding_app: byte "/apps/Onboarding.app", 0
 
     emit math.rodata
     emit color.rodata
@@ -157,7 +159,11 @@ region bss, write, nobits, align=16
     fstat_buf:      reserve u8[devt.FileStat.SIZE]
     txop_buf:       reserve u8[devt.FsTxOp.SIZE]
     fs_ev_buf:      reserve u8[ipc.PortEvent.SIZE]
-    toml_out_buf:   reserve u8[256]
+    toml_out_buf:   reserve u8[512]
+
+    dir_entries_buf: reserve u8[32 * devt.DirEntry.SIZE]
+    catalog_buf:    reserve u8[ipc.CHAN_MAX_MSG_BYTES]
+    app_scan_path:  reserve u8[64]
 
     rel_path_buf:   reserve u8[64]
     base_name_buf:  reserve u8[48]
@@ -798,6 +804,276 @@ region text, exec, align=16
             ret
         end
 
+    // send_prefs_to_all() — sends desktop_cfg as SHELL_SET_PREFS to Porygon, Wingull, and Pelipper
+    align 4
+    send_prefs_to_all:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+            let t0 @ abi.t0
+            frame save abi.lr, align 16
+                addr @a0, desktop_cfg
+                addr @a1, tx_msg_buf
+                invoke core.fill_prefs_req
+
+                addr @t0, sst
+                a0 = mem64[t0 + SessionState.porygon_ctl]
+                if a0 ~= 0 then
+                    addr @a1, tx_msg_buf
+                    a2 = proto.PrefsRequest.SIZE
+                    a3 = 0
+                    invoke send_chan_msg
+                end
+
+                addr @t0, sst
+                a0 = mem64[t0 + SessionState.wingull_ctl]
+                if a0 ~= 0 then
+                    addr @a1, tx_msg_buf
+                    a2 = proto.PrefsRequest.SIZE
+                    a3 = 0
+                    invoke send_chan_msg
+                end
+
+                addr @t0, sst
+                a0 = mem64[t0 + SessionState.pelipper_ctl]
+                if a0 ~= 0 then
+                    addr @a1, tx_msg_buf
+                    a2 = proto.PrefsRequest.SIZE
+                    a3 = 0
+                    invoke send_chan_msg
+                end
+            end
+            ret
+        end
+
+    // discover_and_push_app_catalog() -> ret0 = has_onboarding_app (0 or 1)
+    // Scans GFS /apps/*.app, parses app.toml via std/toml.asm, builds SHELL_APP_CATALOG (up to 24 entries),
+    // falls back to built-in core entries if diskless, and pushes to both Wingull and Pelipper.
+    align 4
+    discover_and_push_app_catalog:
+        do
+            let adir @ abi.s0, dcnt @ abi.s1, idx @ abi.s2, ecnt @ abi.s3, has_onb @ abi.s4, bvmo @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bva: u64, btot: u64, bmlen: u64, plen: u64, nlen: u64, nptr: u64), align 16
+                adir = 0
+                dcnt = 0
+                ecnt = 0
+                has_onb = 0
+
+                addr @t0, sst
+                t1:32 = mem32[t0 + SessionState.has_gfs]
+                if t1:32 == 0 then
+                    goto .finish_catalog
+                end
+
+                // Open /apps directory on GFS
+                a0 = sc.SYS_DIR_OPEN
+                movi @a1, HANDLE_GFS_ROOT
+                addr @a2, str_apps_dir
+                a3 = 4
+                movi @a4, typ.RIGHT_READ | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .finish_catalog
+                end
+                adir := r0
+
+                a0 = sc.SYS_DIR_LIST
+                a1 := adir
+                addr @a2, dir_entries_buf
+                movi @a3, 32 * devt.DirEntry.SIZE
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 == err.OK then
+                    dcnt := r0
+                    if dcnt >u 32 then
+                        dcnt = 32
+                    end
+                end
+                a0 := adir
+                invoke close_if_nonzero
+                adir = 0
+
+                idx = 0
+                while idx <u dcnt do
+                    if ecnt >=u 24 then
+                        break
+                    end
+                    t0 := idx
+                    t0 <<= 6                    // * 64 (DirEntry.SIZE)
+                    addr @t1, dir_entries_buf
+                    t0 += t1
+
+                    t1 = mem16[t0 + devt.DirEntry.kind]
+                    if t1 ~= devt.GFS_INO_FILE then
+                        goto .next_ent
+                    end
+                    a1 = mem8[t0 + devt.DirEntry.name_len]
+                    if a1 == 0 then
+                        goto .next_ent
+                    end
+                    a0 := t0
+                    a0 += devt.DirEntry.name
+                    mem64[stack + frame.nptr] = a0
+                    mem64[stack + frame.nlen] = a1
+
+                    invoke core.is_app_bundle_name
+                    if r0 == 0 then
+                        goto .next_ent
+                    end
+
+                    // Check for Onboarding.app
+                    a0 = mem64[stack + frame.nptr]
+                    a1 = mem64[stack + frame.nlen]
+                    invoke core.is_onboarding_app_name
+                    if r0 ~= 0 then
+                        has_onb = 1
+                    end
+
+                    // Build relative path "apps/<name>" into app_scan_path
+                    addr @t0, app_scan_path
+                    t1 = 97                     // 'a'
+                    mem8[t0 + 0] = t1
+                    t1 = 112                    // 'p'
+                    mem8[t0 + 1] = t1
+                    mem8[t0 + 2] = t1
+                    t1 = 115                    // 's'
+                    mem8[t0 + 3] = t1
+                    t1 = 47                     // '/'
+                    mem8[t0 + 4] = t1
+                    t0 += 5
+                    a0 = mem64[stack + frame.nptr]
+                    a1 = mem64[stack + frame.nlen]
+                    if a1 >u 42 then
+                        a1 = 42
+                    end
+                    a2 = 0
+                    while a2 <u a1 do
+                        t1 = mem8[a0 + a2]
+                        mem8[t0 + a2] = t1
+                        a2 += 1
+                    end
+                    t1 = 0
+                    mem8[t0 + a1] = t1
+                    a1 += 5
+                    mem64[stack + frame.plen] = a1
+
+                    // Open bundle VMO, map GRD1, find & parse app.toml
+                    addr @a0, app_scan_path
+                    invoke load_gfs_file_vmo
+                    if r0 == 0 then
+                        goto .next_ent
+                    end
+                    bvmo := r0
+                    t0 = 0
+                    mem64[stack + frame.bva] = t0
+                    mem64[stack + frame.bmlen] = t0
+
+                    a0 := bvmo
+                    invoke map_grd1_vmo
+                    if r0 == 0 then
+                        a0 := bvmo
+                        invoke close_if_nonzero
+                        goto .next_ent
+                    end
+                    mem64[stack + frame.bva] = r0
+                    mem64[stack + frame.btot] = r1
+                    t0 := r1
+                    t0 += 4095
+                    movi @t1, typ.PAGE_MASK
+                    t0 &= t1
+                    mem64[stack + frame.bmlen] = t0
+
+                    a0 := r0
+                    a1 := r1
+                    addr @a2, str_app_toml
+                    a3 = 8
+                    addr @a4, grd_slice
+                    invoke core.grd1_find
+                    if r0 ~= 0 then
+                        addr @t0, grd_slice
+                        a0 = mem64[t0 + core.GrdSlice.data_off]
+                        a1 = mem64[stack + frame.bva]
+                        a0 += a1
+                        a1 = mem64[t0 + core.GrdSlice.data_size]
+                        addr @a2, manifest_buf
+                        invoke core.parse_app_manifest
+                        if r0 ~= 0 then
+                            // Populate catalog_buf entry at index ecnt
+                            a0 := ecnt
+                            movi @t0, proto.AppCatalogEntry.SIZE
+                            a0 *= t0
+                            addr @t0, catalog_buf
+                            a0 += t0
+                            a0 += proto.AppCatalogHeader.SIZE
+                            addr @a1, manifest_buf
+                            addr @a2, app_scan_path
+                            a3 = mem64[stack + frame.plen]
+                            invoke core.fill_catalog_entry
+                            ecnt += 1
+                        end
+                    end
+
+                    a0 := bvmo
+                    a1 = mem64[stack + frame.bva]
+                    a2 = mem64[stack + frame.bmlen]
+                    invoke unmap_and_close
+
+                .next_ent:
+                    idx += 1
+                end
+
+            .finish_catalog:
+                if ecnt == 0 then
+                    addr @a0, catalog_buf
+                    movi @a1, ipc.CHAN_MAX_MSG_BYTES
+                    invoke core.build_fallback_catalog
+                    dcnt := r0                  // reuse dcnt for total_bytes
+                else
+                    dcnt := ecnt
+                    movi @t0, proto.AppCatalogEntry.SIZE
+                    dcnt *= t0
+                    dcnt += proto.AppCatalogHeader.SIZE
+                    addr @t0, catalog_buf
+                    t1 = proto.SHELL_APP_CATALOG
+                    mem16[t0 + proto.Header.kind] = t1
+                    t1 = 0
+                    mem16[t0 + proto.Header.flags] = t1
+                    mem32[t0 + proto.Header.size] = dcnt:32
+                    t1 = 0
+                    mem32[t0 + proto.Header.serial] = t1:32
+                    mem32[t0 + proto.Header.aux] = t1:32
+                    mem32[t0 + proto.AppCatalogHeader.entry_count] = ecnt:32
+                    mem32[t0 + proto.AppCatalogHeader._pad] = t1:32
+                end
+
+                if dcnt >=u proto.AppCatalogHeader.SIZE then
+                    addr @t0, sst
+                    a0 = mem64[t0 + SessionState.wingull_ctl]
+                    if a0 ~= 0 then
+                        addr @a1, catalog_buf
+                        a2 := dcnt
+                        a3 = 0
+                        invoke send_chan_msg
+                    end
+                    addr @t0, sst
+                    a0 = mem64[t0 + SessionState.pelipper_ctl]
+                    if a0 ~= 0 then
+                        addr @a1, catalog_buf
+                        a2 := dcnt
+                        a3 = 0
+                        invoke send_chan_msg
+                    end
+                end
+
+                r0 := has_onb
+            end
+            ret
+        end
+
     // load_desktop_toml() — reads /settings/desktop.toml from GFS via std/toml.asm (no-op if absent)
     align 4
     load_desktop_toml:
@@ -914,7 +1190,7 @@ region text, exec, align=16
                 // Format TOML text via core.format_desktop_toml
                 addr @a0, desktop_cfg
                 addr @a1, toml_out_buf
-                a2 = 256
+                a2 = 512
                 invoke core.format_desktop_toml
                 if r0 == 0 then
                     goto .done
@@ -2039,6 +2315,33 @@ region text, exec, align=16
                         end
                         i += 1
                     end
+                elseif a0 == proto.SHELL_DESKTOP_MENU then
+                    addr @t0, sst
+                    a0 = mem64[t0 + SessionState.wingull_ctl]
+                    if a0 ~= 0 then
+                        addr @a1, rx_msg_buf
+                        a2 := blen
+                        a3 = 0
+                        invoke send_chan_msg
+                    end
+                elseif a0 == proto.SHELL_NOTIFY then
+                    addr @t0, sst
+                    a0 = mem64[t0 + SessionState.wingull_ctl]
+                    if a0 ~= 0 then
+                        addr @a1, rx_msg_buf
+                        a2 := blen
+                        a3 = 0
+                        invoke send_chan_msg
+                    end
+                elseif a0 == proto.SHELL_DOCK_SHORTCUT then
+                    addr @t0, sst
+                    a0 = mem64[t0 + SessionState.pelipper_ctl]
+                    if a0 ~= 0 then
+                        addr @a1, rx_msg_buf
+                        a2 := blen
+                        a3 = 0
+                        invoke send_chan_msg
+                    end
                 end
                 goto .loop
             .done:
@@ -2193,6 +2496,51 @@ region text, exec, align=16
                         a3 = 0
                         invoke send_chan_msg
                         invoke persist_desktop_toml
+                    end
+
+                elseif kind == proto.SHELL_SET_PREFS then
+                    if blen >=u proto.PrefsRequest.SIZE then
+                        addr @a0, desktop_cfg
+                        addr @a1, rx_msg_buf
+                        invoke core.apply_prefs_req
+                        // Forward preferences to Porygon, Wingull & Pelipper and persist desktop.toml!
+                        addr @t0, sst
+                        a0 = mem64[t0 + SessionState.porygon_ctl]
+                        if a0 ~= 0 then
+                            addr @a1, rx_msg_buf
+                            a2 := blen
+                            a3 = 0
+                            invoke send_chan_msg
+                        end
+                        addr @t0, sst
+                        a0 = mem64[t0 + SessionState.wingull_ctl]
+                        if a0 ~= 0 then
+                            addr @a1, rx_msg_buf
+                            a2 := blen
+                            a3 = 0
+                            invoke send_chan_msg
+                        end
+                        addr @t0, sst
+                        a0 = mem64[t0 + SessionState.pelipper_ctl]
+                        if a0 ~= 0 then
+                            addr @a1, rx_msg_buf
+                            a2 := blen
+                            a3 = 0
+                            invoke send_chan_msg
+                        end
+                        invoke persist_desktop_toml
+                    end
+
+                elseif kind == proto.SHELL_NOTIFY then
+                    if blen >=u proto.NotifyMessage.SIZE then
+                        addr @t0, sst
+                        a0 = mem64[t0 + SessionState.wingull_ctl]
+                        if a0 ~= 0 then
+                            addr @a1, rx_msg_buf
+                            a2 := blen
+                            a3 = 0
+                            invoke send_chan_msg
+                        end
                     end
 
                 elseif kind == proto.SHELL_SET_WALLPAPER then
@@ -2672,9 +3020,18 @@ region text, exec, align=16
             a3 += SessionState.pelipper_ctl
             invoke spawn_panel_service
 
-            // 10. Load /settings/desktop.toml (if GFS mounted) & push initial SHELL_SET_APPEARANCE to Porygon
+            // 10. Load /settings/desktop.toml (if GFS mounted), push appearance/prefs & discover /apps/*.app catalog
             invoke load_desktop_toml
             invoke send_appearance_to_porygon
+            invoke discover_and_push_app_catalog
+            ev_cnt := r0                    // save has_onboarding_app in ev_cnt temporarily
+            if ev_cnt == 0 then
+                // Keep default onboarding_complete = 1 when Onboarding.app is not on disk
+                addr @t0, desktop_cfg
+                t1 = 1
+                mem32[t0 + core.DesktopConfig.onboarding_complete] = t1:32
+            end
+            invoke send_prefs_to_all
 
             // 11. Launch Terminal.app (from /apps/Terminal.app bundle or initrd terminal.gex fallback)
             addr @a0, str_terminal_app
@@ -2684,6 +3041,17 @@ region text, exec, align=16
                 addr @a0, str_terminal_gex
                 a1 = 1
                 invoke launch_bare_gex_from_initrd
+            end
+
+            // Auto-launch Onboarding.app ONLY when /apps/Onboarding.app exists on GFS AND onboarding_complete == 0
+            if ev_cnt ~= 0 then
+                addr @t0, desktop_cfg
+                t1:32 = mem32[t0 + core.DesktopConfig.onboarding_complete]
+                if t1:32 == 0 then
+                    addr @a0, str_onboarding_app
+                    a1 = 20
+                    invoke launch_app_bundle
+                end
             end
 
             addr @a0, str_ready

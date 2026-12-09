@@ -35,6 +35,7 @@ KEY_SHELL              = 1
 KEY_INPUT              = 2
 KEY_PRESENT            = 3
 KEY_RETRY_TIMER        = 4
+KEY_ANIM_TIMER         = 5
 KEY_CLIENT_BASE        = 0x100
 
 MAX_SURFACES           = proto.MAX_SURFACES
@@ -43,11 +44,21 @@ DEFAULT_WORKSPACES     = 2
 MAX_DIRTY_RECTS        = 16
 CURSOR_LOGICAL_PT      = 24
 CURSOR_MAX_PX          = 96
+CURSOR_KIND_COUNT      = 14
 SHADOW_MARGIN_PT       = 28
+CLIPBOARD_MAX_BYTES    = ipc.CHAN_MAX_MSG_BYTES - proto.Header.SIZE
 
 GRAB_NONE              = 0
 GRAB_MOVE              = 1
 GRAB_RESIZE            = 2
+GRAB_DRAG              = 3
+
+SNAP_NONE              = 0
+SNAP_LEFT              = 1
+SNAP_RIGHT             = 2
+SNAP_MAXIMIZE          = 3
+
+HOT_CORNER_DEFAULT     = 0x00010000     // Bottom-left = Multitasking View (action 1)
 
 SLOT_NONE              = -1
 
@@ -106,15 +117,17 @@ struct SurfaceSlot, layout=c
     pending_notify:      u32        // +0x0E0  1 while awaiting post-compose FRAME_SHOWN + BUFFER_RELEASED
     title_len:           u32        // +0x0E4  0..47
     app_id_len:          u32        // +0x0E8  0..47
-    _pad0:               u32        // +0x0EC
+    cursor_kind:         u32        // +0x0EC  proto.CURSOR_* requested by this surface
     overview_x:          i32        // +0x0F0  thumbnail physical X in Multitasking View
     overview_y:          i32        // +0x0F4  thumbnail physical Y in Multitasking View
     overview_w:          i32        // +0x0F8  thumbnail physical W in Multitasking View
     overview_h:          i32        // +0x0FC  thumbnail physical H in Multitasking View
     title:               u8[48]     // +0x100
     app_id:              u8[48]     // +0x130
+    open_anim_q16:       u32        // +0x160  0..65536 window open animation progress
+    _pad1:               u32        // +0x164  tail alignment
 end
-assert SurfaceSlot.SIZE == 352
+assert SurfaceSlot.SIZE == 360
 assert SurfaceSlot.ALIGN == 8
 assert SurfaceSlot.channel == 0x60
 assert SurfaceSlot.act_vmo == 0x68
@@ -190,8 +203,34 @@ struct CompositorState, layout=c
     full_repaint:        u32        // +0x118
     dirty_count:         u32        // +0x11C
     dirty_rects:         u8[MAX_DIRTY_RECTS * devt.RectU32.SIZE] // +0x120 (256 B)
+    // Plan 06: Animations, Dynamic GVEC Cursors, Snap Ghosts, Alt+Tab, Prefs, Clipboard & DnD
+    hot_corner_last_ns:  u64        // +0x220  monotonic ns of last hot-corner trigger
+    drag_handle:         u64        // +0x228  optional transferred capability handle during GRAB_DRAG
+    active_cursor_ptr:   u64        // +0x230  pointer to active cached cursor pixel buffer
+    rendered_cursor_scale: u32      // +0x238  scale_q16 for which cursor cache is valid
+    rendered_cursor_kind:  u32      // +0x23C  currently active rendered CURSOR_* (0xFFFFFFFF = none)
+    cursor_hot_x:        i32        // +0x240  scaled hotspot X in physical px
+    cursor_hot_y:        i32        // +0x244  scaled hotspot Y in physical px
+    anim_active:         u32        // +0x248  1 while any animation track is running
+    anim_timer_armed:    u32        // +0x24C  1 while 16ms KEY_ANIM_TIMER is armed
+    ws_slide_px:         i32        // +0x250  horizontal workspace slide offset (px)
+    overview_anim_q16:   u32        // +0x254  0..65536 Multitasking View transition progress
+    snap_preview_mode:   u32        // +0x258  SNAP_NONE / SNAP_LEFT / SNAP_RIGHT / SNAP_MAXIMIZE
+    alttab_active:       u32        // +0x25C  1 while Alt+Tab switcher overlay is open
+    alttab_count:        u32        // +0x260  number of windows in alttab_slots
+    alttab_index:        u32        // +0x264  currently highlighted index in alttab_slots
+    night_light:         u32        // +0x268  0..100 warmth tint strength
+    hot_corners:         u32        // +0x26C  packed 4x u8 (TL|TR<<8|BL<<16|BR<<24)
+    dock_intellihide:    u32        // +0x270  0/1 dock intellihide preference
+    hot_corner_inside:   u32        // +0x274  1 while pointer stays inside hot corner
+    drag_kind:           u32        // +0x278  active drag kind (1=app, 2=file, 3=text)
+    drag_payload_len:    u32        // +0x27C  active drag payload length (0..63)
+    clipboard_len:       u32        // +0x280  valid UTF-8 bytes in clipboard_buf (0..4080)
+    drag_ghost_x:        i32        // +0x284  last drawn drag ghost physical X
+    drag_ghost_y:        i32        // +0x288  last drawn drag ghost physical Y
+    drag_ghost_valid:    u32        // +0x28C  1 if drag ghost was drawn in last frame
 end
-assert CompositorState.SIZE == 0x220
+assert CompositorState.SIZE == 0x290
 assert CompositorState.ALIGN == 8
 
 // ============================================================================
@@ -278,15 +317,7 @@ contract recompute_work_area
     stack_net 0
 end
 
-contract send_channel_bytes
-    inputs    abi.arg0, abi.arg1, abi.arg2
-    outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_max 128
-    stack_net 0
-end
-
-contract send_header
+contract send_channel_bytes_handle
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
     outputs   abi.ret0
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
@@ -294,11 +325,43 @@ contract send_header
     stack_net 0
 end
 
+contract send_channel_bytes
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_max 224
+    stack_net 0
+end
+
+contract close_drag_handle
+    inputs    none
+    outputs   none
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_max 64
+    stack_net 0
+end
+
+contract resolve_effective_cursor
+    inputs    none
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.t0, abi.t1, flags
+    stack_max 0
+    stack_net 0
+end
+
+contract send_header
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_max 288
+    stack_net 0
+end
+
 contract send_configure
     inputs    abi.arg0
     outputs   none
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_max 256
+    stack_max 352
     stack_net 0
 end
 
@@ -306,7 +369,7 @@ contract broadcast_window_list
     inputs    none
     outputs   none
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_max 256
+    stack_max 352
     stack_net 0
 end
 
@@ -322,7 +385,7 @@ contract cleanup_surface
     inputs    abi.arg0
     outputs   none
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_max 352
+    stack_max 480
     stack_net 0
 end
 
@@ -338,6 +401,10 @@ region bss, nobits, align=16
     comp:          reserve u8[CompositorState.SIZE]
     surfaces:      reserve u8[MAX_SURFACES * SurfaceSlot.SIZE]
     winlist_buf:   reserve u8[proto.WindowListHeader.SIZE + proto.MAX_WINDOW_LIST * proto.WindowSummary.SIZE]
+    alttab_slots:  reserve u32[MAX_SURFACES]
+    drag_payload:  reserve u8[64]
+    clipboard_buf: reserve u8[ipc.CHAN_MAX_MSG_BYTES]
+    clip_tx_buf:   reserve u8[ipc.CHAN_MAX_MSG_BYTES]
 end
 
 // ============================================================================
@@ -744,27 +811,45 @@ region text, align=16
             ret
         end
 
-    // send_channel_bytes(chan_h, bytes_ptr, bytes_len) -> err
+    // send_channel_bytes_handle(chan_h, bytes_ptr, bytes_len, opt_move_handle) -> err
+    // Moves optional capability handle (if non-zero) atomically via GRANT_MOVE.
     align 4
-    send_channel_bytes:
+    send_channel_bytes_handle:
         do
             let chan @ abi.s0
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
             if a0 == 0 then
                 r0 = err.ERR_BAD_HANDLE
                 ret
             end
-            frame save abi.lr, abi.s0, locals(desc: u8[ipc.ChanMsgDesc.SIZE]), align 16
+            frame save abi.lr, abi.s0, locals(desc: u8[ipc.ChanMsgDesc.SIZE], grant: u8[st.HandleGrant.SIZE]), align 16
                 chan := a0
                 addr_stack @t0, frame.desc
                 mem64[t0 + ipc.ChanMsgDesc.bytes_ptr] = a1
                 mem32[t0 + ipc.ChanMsgDesc.bytes_len] = a2:32
-                a0 = 0
-                mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = a0
-                mem32[t0 + ipc.ChanMsgDesc.handles_len] = a0:32
-                mem32[t0 + ipc.ChanMsgDesc.flags] = a0:32
-                mem32[t0 + ipc.ChanMsgDesc.pad] = a0:32
+                if a3 ~= 0 then
+                    addr_stack @a0, frame.grant
+                    mem64[a0 + st.HandleGrant.src_handle] = a3
+                    t1 = 0
+                    mem32[a0 + st.HandleGrant.dst_slot] = t1:32
+                    movi @t1, typ.RIGHT_ALL
+                    mem32[a0 + st.HandleGrant.rights_mask] = t1:32
+                    t1 = st.GRANT_MOVE
+                    mem32[a0 + st.HandleGrant.flags] = t1:32
+                    t1 = 0
+                    mem32[a0 + st.HandleGrant.pad] = t1:32
+                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = a0
+                    t1 = 1
+                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = t1:32
+                else
+                    t1 = 0
+                    mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = t1
+                    mem32[t0 + ipc.ChanMsgDesc.handles_len] = t1:32
+                end
+                t1 = 0
+                mem32[t0 + ipc.ChanMsgDesc.flags] = t1:32
+                mem32[t0 + ipc.ChanMsgDesc.pad] = t1:32
 
                 a0 = sc.SYS_CHAN_SEND
                 a1 := chan
@@ -775,6 +860,133 @@ region text, align=16
                 invoke usys.u_syscall5
                 r0 := r1
             end
+            ret
+        end
+
+    // send_channel_bytes(chan_h, bytes_ptr, bytes_len) -> err
+    align 4
+    send_channel_bytes:
+        do
+            let a3 @ abi.arg3
+            a3 = 0
+            tail_invoke send_channel_bytes_handle
+        end
+
+    // close_drag_handle() — closes any active unconsumed drag capability handle cleanly
+    align 4
+    close_drag_handle:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let t0 @ abi.t0, t1 @ abi.t1
+            addr @t0, comp
+            a1 = mem64[t0 + CompositorState.drag_handle]
+            if a1 == 0 then
+                ret
+            end
+            t1 = 0
+            mem64[t0 + CompositorState.drag_handle] = t1
+            frame save abi.lr, align 16
+                a0 = sc.SYS_HANDLE_CLOSE
+                a2 = 0
+                a3 = 0
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+            end
+            ret
+        end
+
+    // resolve_effective_cursor() -> ret0 = proto.CURSOR_*
+    // Automatic WM cursor overrides (move/resize/drag) take priority over hover surface cursor.
+    align 4
+    resolve_effective_cursor:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1, r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            addr @t0, comp
+            a0:32 = mem32[t0 + CompositorState.grab_mode]
+            if a0:32 == GRAB_MOVE then
+                r0 = proto.CURSOR_GRABBING
+                ret
+            elseif a0:32 == GRAB_DRAG then
+                r0 = proto.CURSOR_COPY
+                ret
+            elseif a0:32 == GRAB_RESIZE then
+                a1:32 = mem32[t0 + CompositorState.grab_edges]
+                // Check diagonal corners first: NW/SE -> NWSE, NE/SW -> NESW
+                movi @t0, proto.EDGE_LEFT | proto.EDGE_TOP
+                t1 := a1
+                t1 &= t0
+                if t1 == t0 then
+                    r0 = proto.CURSOR_NWSE_RESIZE
+                    ret
+                end
+                movi @t0, proto.EDGE_RIGHT | proto.EDGE_BOTTOM
+                t1 := a1
+                t1 &= t0
+                if t1 == t0 then
+                    r0 = proto.CURSOR_NWSE_RESIZE
+                    ret
+                end
+                movi @t0, proto.EDGE_RIGHT | proto.EDGE_TOP
+                t1 := a1
+                t1 &= t0
+                if t1 == t0 then
+                    r0 = proto.CURSOR_NESW_RESIZE
+                    ret
+                end
+                movi @t0, proto.EDGE_LEFT | proto.EDGE_BOTTOM
+                t1 := a1
+                t1 &= t0
+                if t1 == t0 then
+                    r0 = proto.CURSOR_NESW_RESIZE
+                    ret
+                end
+                movi @t0, proto.EDGE_LEFT | proto.EDGE_RIGHT
+                t1 := a1
+                t1 &= t0
+                if t1 ~= 0 then
+                    r0 = proto.CURSOR_EW_RESIZE
+                    ret
+                end
+                r0 = proto.CURSOR_NS_RESIZE
+                ret
+            end
+
+            // Overview or Alt+Tab overlay always uses default arrow
+            a0:32 = mem32[t0 + CompositorState.overview_active]
+            if a0:32 ~= 0 then
+                r0 = proto.CURSOR_DEFAULT
+                ret
+            end
+            a0:32 = mem32[t0 + CompositorState.alttab_active]
+            if a0:32 ~= 0 then
+                r0 = proto.CURSOR_DEFAULT
+                ret
+            end
+
+            // Otherwise use hover surface's requested cursor_kind
+            a0:32 = mem32[t0 + CompositorState.hover_slot]
+            if_arch x86
+                movsxd @a0, @a0:32
+            elseif_arch aarch64
+                sxtw @a0, @a0:32
+            end
+            if a0 >=s 0 then
+                if a0 <s MAX_SURFACES then
+                    movi @t1, SurfaceSlot.SIZE
+                    a0 *= t1
+                    addr @t1, surfaces
+                    a0 += t1
+                    t1:32 = mem32[a0 + SurfaceSlot.in_use]
+                    if t1:32 >=u 2 then
+                        r0:32 = mem32[a0 + SurfaceSlot.cursor_kind]
+                        if r0 <u CURSOR_KIND_COUNT then
+                            ret
+                        end
+                    end
+                end
+            end
+            r0 = proto.CURSOR_DEFAULT
             ret
         end
 
@@ -1139,7 +1351,13 @@ region text, align=16
                     mem32[t0 + CompositorState.grab_mode] = t1:32
                     t1 = SLOT_NONE
                     mem32[t0 + CompositorState.grab_slot] = t1:32
+                    t1 = SNAP_NONE
+                    mem32[t0 + CompositorState.snap_preview_mode] = t1:32
+                    invoke close_drag_handle
                 end
+                addr @t0, comp
+                t1 = 0
+                mem32[t0 + CompositorState.alttab_active] = t1:32
 
                 if was_panel ~= 0 then
                     invoke recompute_work_area

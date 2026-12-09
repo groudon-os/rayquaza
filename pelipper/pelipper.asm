@@ -22,6 +22,7 @@ import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surf
 import "user/lib/gfx/blur_shadow.asm" as effects
+import "user/lib/gfx/font.asm" as font
 import "user/lib/gfx/vector.asm" as vec
 import "user/lib/rayquaza/protocol.asm" as proto
 import "user/lib/rayquaza/client.asm" as window
@@ -39,12 +40,13 @@ KEY_WINDOW       = 1
 KEY_SHELL        = 2
 
 GVP2_MAGIC_LE    = 0x32505647
+FONT_CACHE_CAP   = 262144
 VEC_SCRATCH_CAP  = 524288
 
 struct HostState, layout=c
     port_h:         u64         // +0x00
     has_shell:      u32         // +0x08
-    _pad0:          u32         // +0x0C
+    has_fonts:      u32         // +0x0C
     icons_va:       u64         // +0x10
     icons_len:      u64         // +0x18
     vmo_h:          u64         // +0x20
@@ -93,11 +95,13 @@ region bss, write, nobits, align=16
     act_buf:      reserve u8[core.Action.SIZE]
     ren_env:      reserve u8[core.RenderEnv.SIZE]
     blit_surf:    reserve u8[blit.BlitSurface.SIZE]
+    font_svc:     reserve u8[font.Service.SIZE]
     open_req:     reserve u8[proto.OpenRequest.SIZE]
     rx_buf:       reserve u8[ipc.CHAN_MAX_MSG_BYTES]
     rx_handle:    reserve u64
     tx_buf:       reserve u8[128]
     port_evs:     reserve u8[8 * ipc.PortEvent.SIZE]
+    font_cache:   reserve u8[FONT_CACHE_CAP]
     vec_scratch:  reserve u8[VEC_SCRATCH_CAP]
 end
 
@@ -141,16 +145,22 @@ region text, exec, align=16
             ret
         end
 
-    // map_icons_pack() -> (ret0=va, ret1=total_bytes)
+    // map_ro_pack(vmo_h, expected_magic, size_offset) -> (ret0=va, ret1=total_bytes)
     align 4
-    map_icons_pack:
+    map_ro_pack:
         do
-            let va0 @ abi.s0, tot @ abi.s1
+            let vh @ abi.s0, emagic @ abi.s1, soff @ abi.s2, va0 @ abi.s3, tot @ abi.s4
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
-            frame save abi.lr, abi.s0, abi.s1, align 16
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+                vh := a0
+                emagic:32 := a1:32
+                soff := a2
+                va0 = 0
+                tot = 0
+
                 a0 = sc.SYS_HANDLE_INSPECT
-                movi @a1, proto.HANDLE_ICONS
+                a1 := vh
                 a2 = 0
                 a3 = 0
                 a4 = 0
@@ -166,7 +176,7 @@ region text, exec, align=16
 
                 movi @a0, proto.HANDLE_SELF_SPACE
                 a1 = 0
-                movi @a2, proto.HANDLE_ICONS
+                a2 := vh
                 a3 = 0
                 movi @a4, typ.PAGE_SIZE
                 a5 = mm.VM_PROT_READ
@@ -177,8 +187,7 @@ region text, exec, align=16
                 va0 := r0
 
                 t0:32 = mem32[va0 + 0]
-                movi @t1, GVP2_MAGIC_LE
-                if t0:32 ~= t1:32 then
+                if t0:32 ~= emagic:32 then
                     a0 = sc.SYS_VM_UNMAP
                     movi @a1, proto.HANDLE_SELF_SPACE
                     a2 := va0
@@ -189,7 +198,7 @@ region text, exec, align=16
                     goto .fail
                 end
 
-                tot:32 = mem32[va0 + 24]
+                tot:32 = mem32[va0 + soff]
                 a0 = sc.SYS_VM_UNMAP
                 movi @a1, proto.HANDLE_SELF_SPACE
                 a2 := va0
@@ -212,7 +221,7 @@ region text, exec, align=16
                 a4 &= t0
                 movi @a0, proto.HANDLE_SELF_SPACE
                 a1 = 0
-                movi @a2, proto.HANDLE_ICONS
+                a2 := vh
                 a3 = 0
                 a5 = mm.VM_PROT_READ
                 invoke usys.u_sys_vm_map
@@ -229,15 +238,19 @@ region text, exec, align=16
             ret
         end
 
-    // send_dock_open(width_pt) — opens or resizes Pelipper's centered floating frosted capsule
+    // send_dock_open(width_pt, height_pt) — opens or resizes Pelipper's centered floating dock
     align 4
     send_dock_open:
         do
-            let w_pt @ abi.s0
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
-            let t0 @ abi.t0, t1 @ abi.t1
-            frame save abi.lr, abi.s0, align 16
+            let w_pt @ abi.s0, h_pt @ abi.s1
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            frame save abi.lr, abi.s0, abi.s1, align 16
                 w_pt:32 := a0:32
+                h_pt:32 := a1:32
+                if h_pt:32 <u core.DOCK_IDLE_H_PT then
+                    h_pt = core.DOCK_IDLE_H_PT
+                end
 
                 addr @t0, open_req
                 a0 = 0
@@ -253,15 +266,20 @@ region text, exec, align=16
                 mem32[t0 + proto.OpenRequest.anchor] = t1:32
                 t1 = 0
                 mem32[t0 + proto.OpenRequest.exclusive_zone] = t1:32
-                t1 = core.DOCK_RADIUS_PT
+                t1 = 0
                 mem32[t0 + proto.OpenRequest.corner_radius] = t1:32
                 mem32[t0 + proto.OpenRequest.width] = w_pt:32
-                t1 = core.DOCK_HEIGHT_PT
-                mem32[t0 + proto.OpenRequest.height] = t1:32
+                mem32[t0 + proto.OpenRequest.height] = h_pt:32
                 mem32[t0 + proto.OpenRequest.min_width] = w_pt:32
+                t1 = core.DOCK_CAPSULE_H_PT
                 mem32[t0 + proto.OpenRequest.min_height] = t1:32
 
-                movi @t1, proto.FLAG_PREMUL_ALPHA | proto.FLAG_ROUNDED_CLIP | proto.FLAG_BACKDROP_BLUR
+                // FLAG_PREMUL_ALPHA | FLAG_NO_SHADOW keeps reserved top tooltip/menu headroom 100% transparent!
+                // Request FLAG_KEY_GRAB while context menu is expanded so Esc & focus-loss dismiss cleanly.
+                movi @t1, proto.FLAG_PREMUL_ALPHA | proto.FLAG_NO_SHADOW
+                if h_pt >u core.DOCK_IDLE_H_PT then
+                    t1 |= proto.FLAG_KEY_GRAB
+                end
                 mem32[t0 + proto.OpenRequest.surface_flags] = t1:32
 
                 // Copy "Pelipper" (8 bytes)
@@ -294,9 +312,42 @@ region text, exec, align=16
                 addr @a1, open_req
                 invoke window.open
 
+                // Pre-size backing buffer pool immediately when already configured (zero flicker / stall!)
                 addr @t0, hst
-                t1 = 1
-                mem32[t0 + HostState.wait_configure] = t1:32
+                t1 = mem64[t0 + HostState.vmo_va]
+                if t1 ~= 0 then
+                    addr @t0, dstate
+                    a0 := w_pt
+                    a1:32 = mem32[t0 + core.DockState.scale_q16]
+                    invoke math.scale_q16_min1
+                    w_pt := r0
+                    addr @t0, dstate
+                    a0 := h_pt
+                    a1:32 = mem32[t0 + core.DockState.scale_q16]
+                    invoke math.scale_q16_min1
+                    a0 := w_pt
+                    a1 := r0
+                    invoke ensure_pool_size
+                    addr @t0, hst
+                    t1 = 0
+                    mem32[t0 + HostState.wait_configure] = t1:32
+                else
+                    addr @t0, hst
+                    t1 = 1
+                    mem32[t0 + HostState.wait_configure] = t1:32
+                end
+
+                // Repaint freed desktop area when collapsing back from context menu height
+                if h_pt <=u core.DOCK_IDLE_H_PT then
+                    addr @t0, dstate
+                    a3:32 = mem32[t0 + core.DockState.visible]
+                    a3 &= 1
+                    a3 <<= 16
+                    movi @a0, proto.HANDLE_WINDOW
+                    a1 = proto.MSG_SET_PANEL_ZONE
+                    a2 = 0
+                    invoke window.send_header
+                end
             end
             ret
         end
@@ -460,6 +511,7 @@ region text, exec, align=16
 
                 elseif kind == core.ACTION_RESIZE_DOCK then
                     a0:32 = mem32[ap + core.Action.width_pt]
+                    a1:32 = mem32[ap + core.Action.height_pt]
                     invoke send_dock_open
 
                 elseif kind == core.ACTION_ACTIVATE_WINDOW then
@@ -468,6 +520,22 @@ region text, exec, align=16
                     if t0:32 ~= 0 then
                         movi @a0, HANDLE_SHELL_CTL
                         a1 = proto.SHELL_ACTIVATE_WINDOW
+                        a2 = 0
+                        a3:32 = mem32[ap + core.Action.surface_id]
+                        invoke window.send_header
+                    end
+
+                elseif kind == core.ACTION_CLOSE_WINDOW then
+                    a0:32 = mem32[ap + core.Action.width_pt]
+                    if a0:32 ~= 0 then
+                        a1:32 = mem32[ap + core.Action.height_pt]
+                        invoke send_dock_open
+                    end
+                    addr @t0, hst
+                    t0:32 = mem32[t0 + HostState.has_shell]
+                    if t0:32 ~= 0 then
+                        movi @a0, HANDLE_SHELL_CTL
+                        a1 = proto.SHELL_CLOSE_WINDOW
                         a2 = 0
                         a3:32 = mem32[ap + core.Action.surface_id]
                         invoke window.send_header
@@ -485,6 +553,11 @@ region text, exec, align=16
                     end
 
                 elseif kind == core.ACTION_LAUNCH_APP then
+                    a0:32 = mem32[ap + core.Action.width_pt]
+                    if a0:32 ~= 0 then
+                        a1:32 = mem32[ap + core.Action.height_pt]
+                        invoke send_dock_open
+                    end
                     addr @t0, hst
                     t0:32 = mem32[t0 + HostState.has_shell]
                     if t0:32 ~= 0 then
@@ -559,6 +632,13 @@ region text, exec, align=16
                 addr @t1, blit_surf
                 mem64[t0 + core.RenderEnv.surface] = t1
                 addr @a0, hst
+                a1:32 = mem32[a0 + HostState.has_fonts]
+                if a1:32 ~= 0 then
+                    addr @t1, font_svc
+                else
+                    t1 = 0
+                end
+                mem64[t0 + core.RenderEnv.fonts] = t1
                 t1 = mem64[a0 + HostState.icons_va]
                 mem64[t0 + core.RenderEnv.icons_pack] = t1
                 t1 = mem64[a0 + HostState.icons_len]
@@ -682,6 +762,36 @@ region text, exec, align=16
                         end
                     end
 
+                elseif kind == proto.EVENT_KEY then
+                    if blen >=u proto.KeyEvent.SIZE then
+                        a1:32 = mem32[t0 + proto.KeyEvent.hid_code]
+                        a2:32 = mem32[t0 + proto.KeyEvent.key_flags]
+                        a2 &= 1
+                        if a2 ~= 0 then
+                            if a1 == 0x29 then      // HID_ESC
+                                addr @a0, dstate
+                                addr @a1, act_buf
+                                invoke core.on_dismiss
+                                if r0 ~= core.ACTION_NONE then
+                                    addr @a0, act_buf
+                                    invoke dispatch_action
+                                end
+                            end
+                        end
+                    end
+
+                elseif kind == proto.EVENT_FOCUS then
+                    a1:32 = mem32[t0 + proto.Header.aux]
+                    if a1:32 == 0 then
+                        addr @a0, dstate
+                        addr @a1, act_buf
+                        invoke core.on_dismiss
+                        if r0 ~= core.ACTION_NONE then
+                            addr @a0, act_buf
+                            invoke dispatch_action
+                        end
+                    end
+
                 elseif kind == proto.EVENT_DROP then
                     if blen >u proto.DropEvent.SIZE then
                         a1:32 = mem32[t0 + proto.DropEvent.kind]
@@ -777,6 +887,34 @@ region text, exec, align=16
                             invoke dispatch_action
                         end
                     end
+                elseif kind == proto.SHELL_APP_CATALOG then
+                    if blen >=u proto.AppCatalogHeader.SIZE then
+                        addr @a0, dstate
+                        addr @a1, rx_buf
+                        a2 := blen
+                        invoke core.on_app_catalog
+                    end
+                elseif kind == proto.SHELL_SET_PREFS then
+                    if blen >=u proto.PrefsRequest.SIZE then
+                        addr @a0, dstate
+                        addr @a1, rx_buf
+                        a2 := blen
+                        addr @a3, act_buf
+                        invoke core.on_prefs
+                        if r0 ~= core.ACTION_NONE then
+                            addr @a0, act_buf
+                            invoke dispatch_action
+                        end
+                    end
+                elseif kind == proto.SHELL_DOCK_SHORTCUT then
+                    addr @a0, dstate
+                    a1:32 = mem32[t0 + proto.Header.aux]
+                    addr @a2, act_buf
+                    invoke core.on_dock_shortcut
+                    if r0 ~= core.ACTION_NONE then
+                        addr @a0, act_buf
+                        invoke dispatch_action
+                    end
                 end
                 goto .loop
             .done:
@@ -798,8 +936,29 @@ region text, exec, align=16
             addr @a0, dstate
             invoke core.init
 
-            // 2. Map shared RO icons.gvp (Slot 5)
-            invoke map_icons_pack
+            // 2. Map shared RO fonts.gfnt (Slot 4) & icons.gvp (Slot 5)
+            movi @a0, proto.HANDLE_FONTS
+            movi @a1, font.GFNT_MAGIC_LE
+            a2 = 8
+            invoke map_ro_pack
+            if r0 ~= 0 then
+                addr @a0, font_svc
+                a1 := r0
+                a2 := r1
+                addr @a3, font_cache
+                movi @a4, FONT_CACHE_CAP
+                invoke font.init
+                if r0 == font.OK then
+                    addr @t0, hst
+                    t1 = 1
+                    mem32[t0 + HostState.has_fonts] = t1:32
+                end
+            end
+
+            movi @a0, proto.HANDLE_ICONS
+            movi @a1, GVP2_MAGIC_LE
+            a2 = 24
+            invoke map_ro_pack
             if r0 ~= 0 then
                 addr @t0, hst
                 mem64[t0 + HostState.icons_va] = r0
@@ -853,10 +1012,11 @@ region text, exec, align=16
                 end
             end
 
-            // 4. Open ANCHOR_BOTTOM floating frosted capsule with Porygon
+            // 4. Open ANCHOR_BOTTOM floating frosted dock with reserved top headroom
             addr @a0, dstate
             invoke core.desired_width_pt
             a0 := r0
+            a1 = core.DOCK_IDLE_H_PT
             invoke send_dock_open
 
             // 5. 0%-Idle-CPU Single-Port Event Loop
@@ -922,6 +1082,7 @@ region text, exec, align=16
     emit color.text
     emit surf.text
     emit effects.text
+    emit font.text
     emit vec.text
     emit window.text
     emit core.text

@@ -347,8 +347,10 @@ region text, exec, align=16
                     mem32[t0 + HostState.wait_configure] = t1:32
                 end
 
-                // When collapsing back to 28pt bar, trigger MSG_SET_PANEL_ZONE so Porygon repaints freed area
-                if h_pt <=u core.BAR_HEIGHT_PT then
+                // Trigger MSG_SET_PANEL_ZONE on any resize so Porygon repaints any newly uncovered area cleanly!
+                addr @t0, hst
+                t1 = mem64[t0 + HostState.vmo_va]
+                if t1 ~= 0 then
                     movi @a0, proto.HANDLE_WINDOW
                     a1 = proto.MSG_SET_PANEL_ZONE
                     a2 = 0
@@ -603,6 +605,31 @@ region text, exec, align=16
                         a3 = 0
                         invoke window.send_header
                     end
+
+                elseif kind == core.ACTION_SET_PREFS then
+                    addr @t0, tx_buf
+                    t1 = proto.SHELL_SET_PREFS
+                    mem16[t0 + proto.Header.kind] = t1
+                    t1 = 0
+                    mem16[t0 + proto.Header.flags] = t1
+                    t1 = proto.PrefsRequest.SIZE
+                    mem32[t0 + proto.Header.size] = t1:32
+                    t1 = 0
+                    mem32[t0 + proto.Header.serial] = t1:32
+                    mem32[t0 + proto.Header.aux] = t1:32
+                    t1:32 = mem32[ap + core.Action.night_light]
+                    mem32[t0 + proto.PrefsRequest.night_light] = t1:32
+                    movi @t1, 0xFFFFFFFF
+                    mem32[t0 + proto.PrefsRequest.hot_corners] = t1:32
+                    mem32[t0 + proto.PrefsRequest.dock_intellihide] = t1:32
+                    mem32[t0 + proto.PrefsRequest.onboarding_done] = t1:32
+                    t1:32 = mem32[ap + core.Action.clock_24h]
+                    mem32[t0 + proto.PrefsRequest.clock_24h] = t1:32
+                    t1:32 = mem32[ap + core.Action.dnd_enabled]
+                    mem32[t0 + proto.PrefsRequest.dnd_enabled] = t1:32
+                    addr @a0, tx_buf
+                    a1 = proto.PrefsRequest.SIZE
+                    invoke send_shell_msg
 
                 elseif kind == core.ACTION_POWER_OFF then
                     addr @t0, hst
@@ -892,6 +919,47 @@ region text, exec, align=16
                         addr @a1, rx_buf
                         invoke core.on_window_list
                     end
+                elseif kind == proto.SHELL_APP_CATALOG then
+                    if blen >=u proto.AppCatalogHeader.SIZE then
+                        addr @a0, pstate
+                        addr @a1, rx_buf
+                        a2 := blen
+                        invoke core.on_app_catalog
+                    end
+                elseif kind == proto.SHELL_SET_PREFS then
+                    if blen >=u proto.PrefsRequest.SIZE then
+                        addr @a0, pstate
+                        addr @a1, rx_buf
+                        a2 := blen
+                        invoke core.on_prefs
+                    end
+                elseif kind == proto.SHELL_NOTIFY then
+                    if blen >=u proto.NotifyMessage.SIZE then
+                        invoke usys.u_clock_monotonic
+                        a3 := r0
+                        addr @a0, pstate
+                        addr @a1, rx_buf
+                        a2 := blen
+                        addr @a4, act_buf
+                        invoke core.on_notify
+                        if r0 ~= core.ACTION_NONE then
+                            addr @a0, act_buf
+                            invoke dispatch_action
+                        end
+                    end
+                elseif kind == proto.SHELL_DESKTOP_MENU then
+                    a1:32 = mem32[t0 + proto.Header.aux]
+                    a2 := a1
+                    a2 &= 0xFFFF
+                    a1 >>= 16
+                    a1 &= 0xFFFF
+                    addr @a0, pstate
+                    addr @a3, act_buf
+                    invoke core.on_desktop_menu
+                    if r0 ~= core.ACTION_NONE then
+                        addr @a0, act_buf
+                        invoke dispatch_action
+                    end
                 end
                 goto .loop
             .done:
@@ -915,6 +983,7 @@ region text, exec, align=16
             invoke usys.u_clock_monotonic
             addr @a0, pstate
             a1 := r0
+            addr @a2, act_buf
             invoke core.on_clock_tick
 
             // 2. Map shared RO fonts.gfnt (Slot 4) & initialize FontService
@@ -1036,7 +1105,12 @@ region text, exec, align=16
                     invoke usys.u_clock_monotonic
                     addr @a0, pstate
                     a1 := r0
+                    addr @a2, act_buf
                     invoke core.on_clock_tick
+                    if r0 ~= core.ACTION_NONE then
+                        addr @a0, act_buf
+                        invoke dispatch_action
+                    end
                     invoke arm_clock_timer
                 end
                 ev_i += 1

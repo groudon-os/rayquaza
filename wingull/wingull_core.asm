@@ -76,41 +76,131 @@ contract _gfx_vec_render
 end
 
 BAR_HEIGHT_PT = 28
-LAUNCHER_HEIGHT_PT = 380
-QUICK_HEIGHT_PT = 284
+LAUNCHER_HEIGHT_PT = 432
+CALENDAR_HEIGHT_PT = 360
+NETWORK_HEIGHT_PT = 224
+NOTIF_HEIGHT_PT = 314
+QUICK_HEIGHT_PT = 288
+TOAST_HEIGHT_PT = 112
 POPOVER_NONE = 0
 POPOVER_LAUNCHER = 1
-POPOVER_QUICK = 2
+POPOVER_CALENDAR = 2
+POPOVER_NETWORK = 3
+POPOVER_NOTIF = 4
+POPOVER_QUICK = 5
+POPOVER_DESKTOP_MENU = 6
 ACTION_NONE = 0
 ACTION_LAUNCH_APP = 1
 ACTION_SET_APPEARANCE = 2
 ACTION_TOGGLE_OVERVIEW = 3
 ACTION_POWER_OFF = 4
 ACTION_RESIZE_PANEL = 5
+ACTION_SET_PREFS = 6
 ZONE_NONE = 0
 ZONE_BAR_APPS = 1
 ZONE_BAR_CLOCK = 2
-ZONE_BAR_QUICK = 3
-ZONE_APP_BASE = 10
-ZONE_QUICK_DARK = 30
-ZONE_ACCENT_BASE = 40
-ZONE_SCALE_BASE = 50
-ZONE_QUICK_SHUTDOWN = 60
+ZONE_BAR_NET = 3
+ZONE_BAR_NOTIF = 4
+ZONE_BAR_QUICK = 5
+ZONE_VIEW_GRID = 10
+ZONE_VIEW_LIST = 11
+ZONE_CAT_BASE = 20
+ZONE_PAGE_BASE = 30
+ZONE_APP_BASE = 100
+ZONE_CAL_PREV = 140
+ZONE_CAL_NEXT = 141
+ZONE_CAL_TODAY = 142
+ZONE_CAL_SETTINGS = 143
+ZONE_CAL_DAY_BASE = 150
+ZONE_NET_TOGGLE = 190
+ZONE_NET_SETTINGS = 191
+ZONE_NOTIF_DND = 200
+ZONE_NOTIF_CLEAR = 201
+ZONE_TOAST_CARD = 202
+ZONE_QUICK_DARK = 210
+ZONE_ACCENT_BASE = 220
+ZONE_SCALE_BASE = 230
+ZONE_QUICK_NIGHT = 235
+ZONE_QUICK_SHUTDOWN = 240
+ZONE_DMENU_BASE = 250
 LAUNCHER_X = 8
 LAUNCHER_Y = 32
-LAUNCHER_W = 440
-LAUNCHER_H = 336
+LAUNCHER_W = 456
+LAUNCHER_H = 392
+CAL_W = 300
+CAL_H = 316
+CAL_Y = 32
+NET_W = 272
+NET_H = 180
+NET_Y = 32
+NOTIF_W = 300
+NOTIF_H = 270
+NOTIF_Y = 32
 QUICK_W = 268
-QUICK_H = 244
+QUICK_H = 248
 QUICK_Y = 32
-APP_COUNT = 6
+TOAST_W = 300
+TOAST_H = 70
+TOAST_Y = 34
+TOAST_DURATION_NS = 4000000000
+DMENU_W = 208
+DMENU_H = 148
+MAX_CATALOG = 24
+MAX_NOTIFS = 8
 SEARCH_CAP = 28
+CAT_COUNT = 6
 HID_ENTER = 40
 HID_ESC = 41
 HID_BACKSPACE = 42
+HID_RIGHT = 79
+HID_LEFT = 80
+HID_DOWN = 81
+HID_UP = 82
 HID_LEFT_GUI = 227
 HID_RIGHT_GUI = 231
 KEY_DOWN_BIT = 1
+struct CatalogApp, layout=c
+    name_len: u16
+    cat_len: u16
+    path_len: u16
+    icon_len: u16
+    is_overview: u32
+    name: u8[32] // hydro: [32]u8
+    category: u8[24] // hydro: [24]u8
+    path: u8[48] // hydro: [48]u8
+    icon: u8[40] // hydro: [40]u8
+end
+assert CatalogApp.SIZE == 156
+assert CatalogApp.name_len == 0
+assert CatalogApp.cat_len == 2
+assert CatalogApp.path_len == 4
+assert CatalogApp.icon_len == 6
+assert CatalogApp.is_overview == 8
+assert CatalogApp.name == 12
+assert CatalogApp.category == 44
+assert CatalogApp.path == 68
+assert CatalogApp.icon == 116
+
+struct NotifItem, layout=c
+    urgency: u32
+    title_len: u16
+    body_len: u16
+    icon_len: u16
+    _pad: u16
+    title: u8[48] // hydro: [48]u8
+    body: u8[96] // hydro: [96]u8
+    icon: u8[40] // hydro: [40]u8
+end
+assert NotifItem.SIZE == 196
+assert NotifItem.urgency == 0
+assert NotifItem.title_len == 4
+assert NotifItem.body_len == 6
+assert NotifItem.icon_len == 8
+assert NotifItem._pad == 10
+assert NotifItem.title == 12
+assert NotifItem.body == 60
+assert NotifItem.icon == 156
+
 struct PanelState, layout=c
     width_pt: u32 // hydro: i32
     height_pt: u32 // hydro: i32
@@ -126,12 +216,32 @@ struct PanelState, layout=c
     pressed_zone: u32 // hydro: i32
     clock_minute: u32
     clock_len: u32
+    clock_24h: u32
+    night_light: u32
+    dnd_enabled: u32
+    net_offline: u32
+    launcher_view: u32
+    launcher_cat: u32
+    launcher_page: u32
+    selected_idx: u32 // hydro: i32
     search_len: u32
+    cal_year: u32
+    cal_month: u32
+    cal_today_day: u32
+    cal_selected_day: u32
+    dmenu_x: u32 // hydro: i32
+    dmenu_y: u32 // hydro: i32
+    catalog_count: u32
+    notif_count: u32
+    toast_active: u32
     dirty: u32
+    toast_expire_ns: u64
     clock_buf: u8[24] // hydro: [24]u8
     search_buf: u8[32] // hydro: [32]u8
+    catalog: CatalogApp[24] // hydro: [24]CatalogApp
+    notifs: NotifItem[8] // hydro: [8]NotifItem
 end
-assert PanelState.SIZE == 120
+assert PanelState.SIZE == 5512
 assert PanelState.width_pt == 0
 assert PanelState.height_pt == 4
 assert PanelState.scale_q16 == 8
@@ -146,10 +256,30 @@ assert PanelState.hover_zone == 40
 assert PanelState.pressed_zone == 44
 assert PanelState.clock_minute == 48
 assert PanelState.clock_len == 52
-assert PanelState.search_len == 56
-assert PanelState.dirty == 60
-assert PanelState.clock_buf == 64
-assert PanelState.search_buf == 88
+assert PanelState.clock_24h == 56
+assert PanelState.night_light == 60
+assert PanelState.dnd_enabled == 64
+assert PanelState.net_offline == 68
+assert PanelState.launcher_view == 72
+assert PanelState.launcher_cat == 76
+assert PanelState.launcher_page == 80
+assert PanelState.selected_idx == 84
+assert PanelState.search_len == 88
+assert PanelState.cal_year == 92
+assert PanelState.cal_month == 96
+assert PanelState.cal_today_day == 100
+assert PanelState.cal_selected_day == 104
+assert PanelState.dmenu_x == 108
+assert PanelState.dmenu_y == 112
+assert PanelState.catalog_count == 116
+assert PanelState.notif_count == 120
+assert PanelState.toast_active == 124
+assert PanelState.dirty == 128
+assert PanelState.toast_expire_ns == 136
+assert PanelState.clock_buf == 144
+assert PanelState.search_buf == 168
+assert PanelState.catalog == 200
+assert PanelState.notifs == 3944
 
 struct Action, layout=c
     kind: u32
@@ -159,10 +289,12 @@ struct Action, layout=c
     panel_h: u32
     key_grab: u32
     path_len: u32
-    _pad: u32
+    night_light: u32
+    dnd_enabled: u32
+    clock_24h: u32
     path: u8[64] // hydro: [64]u8
 end
-assert Action.SIZE == 96
+assert Action.SIZE == 104
 assert Action.kind == 0
 assert Action.theme == 4
 assert Action.accent == 8
@@ -170,8 +302,10 @@ assert Action.scale_q16 == 12
 assert Action.panel_h == 16
 assert Action.key_grab == 20
 assert Action.path_len == 24
-assert Action._pad == 28
-assert Action.path == 32
+assert Action.night_light == 28
+assert Action.dnd_enabled == 32
+assert Action.clock_24h == 36
+assert Action.path == 40
 
 struct RenderEnv, layout=c
     surface: u64 // hydro: *blit.BlitSurface
@@ -227,14 +361,26 @@ contract sc1
     clobbers  abi.volatile_gp, flags
     stack_net 0
 end
+contract umod64
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
 contract clear_action
     inputs    abi.arg0
     outputs   none
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
 end
-contract copy_path
-    inputs    abi.arg0, abi.arg1, abi.arg2
+contract copy_bytes
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract cstr_len
+    inputs    abi.arg0, abi.arg1
     outputs   abi.ret0
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
@@ -245,46 +391,94 @@ contract to_lower
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
 end
-contract app_name_ptr
+contract streq_ci
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract contains_ci
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract set_catalog_entry
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5
+    outputs   none
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract init_default_catalog
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract cat_label_ptr
     inputs    abi.arg0
     outputs   abi.ret0
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
 end
-contract app_name_len
+contract cat_label_len
     inputs    abi.arg0
     outputs   abi.ret0
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
 end
-contract app_icon_ptr
-    inputs    abi.arg0
-    outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_net 0
-end
-contract app_icon_len
-    inputs    abi.arg0
-    outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_net 0
-end
-contract app_path_ptr
-    inputs    abi.arg0
-    outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_net 0
-end
-contract app_path_len
-    inputs    abi.arg0
-    outputs   abi.ret0
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_net 0
-end
-contract app_matches_search
+contract app_matches_filter
     inputs    abi.arg0, abi.arg1
     outputs   abi.ret0
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract count_filtered_apps
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract nth_filtered_app
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract is_leap_year
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract days_in_month
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract day_of_week
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract month_name_ptr
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract month_name_len
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract format_u32_buf
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
     stack_net 0
 end
 contract format_clock
@@ -314,15 +508,73 @@ contract on_window_list
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
 end
-// hydro: function on_clock_tick(st: *PanelState, mono_ns: u64)
-contract on_clock_tick
-    inputs    abi.arg0, abi.arg1
+// hydro: function on_app_catalog(st: *PanelState, msg_ptr: *const u8, msg_len: u32)
+contract on_app_catalog
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   none
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+// hydro: function on_prefs(st: *PanelState, msg_ptr: *const u8, msg_len: u32)
+contract on_prefs
+    inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   none
     clobbers  abi.volatile_gp, flags
     stack_net 0
 end
+// hydro: function on_notify(st: *PanelState, msg_ptr: *const u8, msg_len: u32, mono_ns: u64, out_act: *Action): u32
+contract on_notify
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+// hydro: function on_desktop_menu(st: *PanelState, raw_x: i32, raw_y: i32, out_act: *Action): u32
+contract on_desktop_menu
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+// hydro: function on_clock_tick(st: *PanelState, mono_ns: u64, out_act: *Action): u32
+contract on_clock_tick
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract cal_card_x
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract net_card_x
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract notif_card_x
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
 contract quick_card_x
     inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract toast_card_x
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract hit_test_top_bar
+    inputs    abi.arg0, abi.arg1
     outputs   abi.ret0
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
@@ -339,6 +591,24 @@ contract set_popover
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
 end
+contract zone_to_popover
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract trigger_app_launch
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
+contract trigger_path_launch
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
 // hydro: function on_pointer(st: *PanelState, kind: u32, x_q8: i32, y_q8: i32, button: u32, out_act: *Action): u32
 contract on_pointer
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5
@@ -350,6 +620,12 @@ end
 contract on_key
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5
     outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract set_rect
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
+    outputs   none
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
 end
@@ -371,6 +647,12 @@ contract draw_grad_rect
     clobbers  abi.volatile_gp, flags
     stack_net 0
 end
+contract draw_switch
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
 contract draw_text
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
     outputs   none
@@ -383,19 +665,43 @@ contract draw_icon
     clobbers  abi.volatile_gp, flags
     stack_net 0
 end
-contract set_rect
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
-    outputs   none
-    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
-    stack_net 0
-end
 contract render_launcher_card
     inputs    abi.arg0, abi.arg1
     outputs   none
     clobbers  abi.volatile_gp, flags
     stack_net 0
 end
+contract render_calendar_card
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract render_network_card
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract render_notif_card
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract render_toast_card
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
 contract render_quick_card
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract render_desktop_menu
     inputs    abi.arg0, abi.arg1
     outputs   none
     clobbers  abi.volatile_gp, flags
@@ -507,6 +813,37 @@ sc1:
     end
 
 align 4
+umod64:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64), align 16
+            r_s0 := a0
+            r_s1 := a1
+            t0 := r_s0
+            a0 := t0
+            t0 := r_s1
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            r_s2 := t0
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t1 := r_s1
+            t0 *= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 -= t1
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
 clear_action:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
@@ -559,7 +896,19 @@ clear_action:
             t0 := r_s0
             t0 += 28
             mem64[stack + frame.e0] = t0
-            t0 = 0
+            movi @t0, 4294967295
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 32
+            mem64[stack + frame.e0] = t0
+            movi @t0, 4294967295
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 36
+            mem64[stack + frame.e0] = t0
+            movi @t0, 4294967295
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
         .ret:
@@ -568,22 +917,32 @@ clear_action:
     end
 
 align 4
-copy_path:
+copy_bytes:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64), align 16
+        frame save abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l3: u64, e0: u64, e1: u64), align 16
             r_s2 := a0
-            r_s3 := a1
-            r_s4 := a2
+            r_s4 := a1
+            r_s3 := a2
+            mem64[stack + frame.l3] = a3
             t0 := r_s4
+            t1 = 0
+            if t0 == t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l3]
             r_s1 := t0
             t0 := r_s1
-            t1 = 63
-            if t0 >u t1 then
-            t0 = 63
+            t1 := r_s4
+            if t0 >=u t1 then
+            t0 := r_s4
+            t0 -= 1
+            t0:32 := t0:32
             r_s1 := t0
             end
             t0 = 0
@@ -631,6 +990,58 @@ copy_path:
     end
 
 align 4
+cstr_len:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.s0, abi.s1, abi.s2, locals(e0: u64), align 16
+            r_s1 := a0
+            r_s2 := a1
+            t0 = 0
+            r_s0 := t0
+            .L2:
+            t0 := r_s0
+            t1 := r_s2
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L4
+            end
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = mem8[t0]
+            t1 = 0
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L4:
+            if t0 == 0 then
+                goto .L3
+            end
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            goto .L2
+            .L3:
+            t0 := r_s0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
 to_lower:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
@@ -647,7 +1058,7 @@ to_lower:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L2
+                goto .L5
             end
             t0 := r_s0
             t1 = 90
@@ -656,7 +1067,7 @@ to_lower:
             else
                 t0 = 0
             end
-            .L2:
+            .L5:
             if t0 ~= 0 then
             t0 := r_s0
             t0 += 32
@@ -672,346 +1083,92 @@ to_lower:
     end
 
 align 4
-app_name_ptr:
-    do
-        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-        let r0 @ abi.ret0, r1 @ abi.ret1
-        let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0
-        frame save abi.s0, align 16
-            r_s0 := a0
-            t0 := r_s0
-            t1 = 0
-            if t0 == t1 then
-            addr.near @t0, _hstr_480
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 1
-            if t0 == t1 then
-            addr.near @t0, _hstr_487
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 2
-            if t0 == t1 then
-            addr.near @t0, _hstr_494
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 3
-            if t0 == t1 then
-            addr.near @t0, _hstr_501
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 4
-            if t0 == t1 then
-            addr.near @t0, _hstr_508
-            r0 := t0
-            goto .ret
-            end
-            addr.near @t0, _hstr_511
-            r0 := t0
-        .ret:
-        end
-        ret
-    end
-
-align 4
-app_name_len:
-    do
-        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-        let r0 @ abi.ret0, r1 @ abi.ret1
-        let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0
-        frame save abi.s0, align 16
-            r_s0 := a0
-            t0 := r_s0
-            t1 = 0
-            if t0 == t1 then
-            t0 = 8
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 1
-            if t0 == t1 then
-            t0 = 5
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 2
-            if t0 == t1 then
-            t0 = 8
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 3
-            if t0 == t1 then
-            t0 = 4
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 4
-            if t0 == t1 then
-            t0 = 8
-            r0 := t0
-            goto .ret
-            end
-            t0 = 12
-            r0 := t0
-        .ret:
-        end
-        ret
-    end
-
-align 4
-app_icon_ptr:
-    do
-        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-        let r0 @ abi.ret0, r1 @ abi.ret1
-        let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0
-        frame save abi.s0, align 16
-            r_s0 := a0
-            t0 := r_s0
-            t1 = 0
-            if t0 == t1 then
-            addr.near @t0, _hstr_565
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 1
-            if t0 == t1 then
-            addr.near @t0, _hstr_572
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 2
-            if t0 == t1 then
-            addr.near @t0, _hstr_579
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 3
-            if t0 == t1 then
-            addr.near @t0, _hstr_586
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 4
-            if t0 == t1 then
-            addr.near @t0, _hstr_593
-            r0 := t0
-            goto .ret
-            end
-            addr.near @t0, _hstr_596
-            r0 := t0
-        .ret:
-        end
-        ret
-    end
-
-align 4
-app_icon_len:
-    do
-        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-        let r0 @ abi.ret0, r1 @ abi.ret1
-        let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0
-        frame save abi.s0, align 16
-            r_s0 := a0
-            t0 := r_s0
-            t1 = 0
-            if t0 == t1 then
-            t0 = 18
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 1
-            if t0 == t1 then
-            t0 = 19
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 2
-            if t0 == t1 then
-            t0 = 18
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 3
-            if t0 == t1 then
-            t0 = 23
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 4
-            if t0 == t1 then
-            t0 = 24
-            r0 := t0
-            goto .ret
-            end
-            t0 = 17
-            r0 := t0
-        .ret:
-        end
-        ret
-    end
-
-align 4
-app_path_ptr:
-    do
-        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-        let r0 @ abi.ret0, r1 @ abi.ret1
-        let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0
-        frame save abi.s0, align 16
-            r_s0 := a0
-            t0 := r_s0
-            t1 = 0
-            if t0 == t1 then
-            addr.near @t0, _hstr_650
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 1
-            if t0 == t1 then
-            addr.near @t0, _hstr_657
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 2
-            if t0 == t1 then
-            addr.near @t0, _hstr_664
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 3
-            if t0 == t1 then
-            addr.near @t0, _hstr_671
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 4
-            if t0 == t1 then
-            addr.near @t0, _hstr_678
-            r0 := t0
-            goto .ret
-            end
-            addr.near @t0, _hstr_681
-            r0 := t0
-        .ret:
-        end
-        ret
-    end
-
-align 4
-app_path_len:
-    do
-        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-        let r0 @ abi.ret0, r1 @ abi.ret1
-        let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0
-        frame save abi.s0, align 16
-            r_s0 := a0
-            t0 := r_s0
-            t1 = 0
-            if t0 == t1 then
-            t0 = 18
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 1
-            if t0 == t1 then
-            t0 = 15
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 2
-            if t0 == t1 then
-            t0 = 18
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 3
-            if t0 == t1 then
-            t0 = 14
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t1 = 4
-            if t0 == t1 then
-            t0 = 18
-            r0 := t0
-            goto .ret
-            end
-            t0 = 0
-            r0 := t0
-        .ret:
-        end
-        ret
-    end
-
-align 4
-app_matches_search:
+streq_ci:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, e0: u64, e1: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64, e1: u64), align 16
+            r_s2 := a0
+            r_s1 := a1
+            r_s3 := a2
+            r_s4 := a3
+            t0 := r_s1
+            t1 := r_s4
+            if t0 ~= t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r_s0 := t0
+            .L6:
+            t0 := r_s0
+            t1 := r_s1
+            if t0 >=u t1 then
+                goto .L7
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = mem8[t0]
+            a0 := t0
+            invoke to_lower
+            t0 := r0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            mem64[stack + frame.e1] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = mem8[t0]
+            a0 := t0
+            invoke to_lower
+            t0 := r0
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 ~= t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            goto .L6
+            .L7:
+            t0 = 1
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+contains_ci:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, e0: u64, e1: u64), align 16
             r_s4 := a0
             mem64[stack + frame.l1] = a1
-            t0 := r_s4
-            t0 += 56
-            t0 = mem32[t0]
+            mem64[stack + frame.l2] = a2
+            r_s3 := a3
+            t0 := r_s3
             t1 = 0
             if t0 == t1 then
             t0 = 1
             r0 := t0
             goto .ret
             end
-            t0 = mem64[stack + frame.l1]
-            a0 := t0
-            invoke app_name_ptr
-            t0 := r0
-            mem64[stack + frame.l2] = t0
-            t0 = mem64[stack + frame.l1]
-            a0 := t0
-            invoke app_name_len
-            t0 := r0
-            mem64[stack + frame.l3] = t0
-            t0 := r_s4
-            t0 += 56
-            t0 = mem32[t0]
-            r_s3 := t0
             t0 := r_s3
-            t1 = mem64[stack + frame.l3]
+            t1 = mem64[stack + frame.l1]
             if t0 >u t1 then
             t0 = 0
             r0 := t0
@@ -1019,26 +1176,26 @@ app_matches_search:
             end
             t0 = 0
             r_s1 := t0
-            .L3:
+            .L8:
             t0 := r_s1
             t1 := r_s3
             t0 += t1
             t0:32 := t0:32
-            t1 = mem64[stack + frame.l3]
+            t1 = mem64[stack + frame.l1]
             if t0 >u t1 then
-                goto .L4
+                goto .L9
             end
             t0 = 0
             r_s0 := t0
             t0 = 1
             r_s2 := t0
-            .L5:
+            .L10:
             t0 := r_s0
             t1 := r_s3
             if t0 >=u t1 then
-                goto .L6
+                goto .L11
             end
-            t0 = mem64[stack + frame.l2]
+            t0 := r_s4
             mem64[stack + frame.e0] = t0
             t0 := r_s1
             t1 := r_s0
@@ -1051,8 +1208,7 @@ app_matches_search:
             invoke to_lower
             t0 := r0
             mem64[stack + frame.e0] = t0
-            t0 := r_s4
-            t0 += 88
+            t0 = mem64[stack + frame.l2]
             mem64[stack + frame.e1] = t0
             t0 := r_s0
             t1 = mem64[stack + frame.e1]
@@ -1066,14 +1222,14 @@ app_matches_search:
             if t0 ~= t1 then
             t0 = 0
             r_s2 := t0
-            goto .L6
+            goto .L11
             end
             t0 := r_s0
             t0 += 1
             t0:32 := t0:32
             r_s0 := t0
-            goto .L5
-            .L6:
+            goto .L10
+            .L11:
             t0 := r_s2
             if t0 ~= 0 then
             t0 = 1
@@ -1084,9 +1240,1333 @@ app_matches_search:
             t0 += 1
             t0:32 := t0:32
             r_s1 := t0
-            goto .L3
-            .L4:
+            goto .L8
+            .L9:
             t0 = 0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+set_catalog_entry:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l5: u64, e0: u64, e1: u64, e2: u64, e3: u64), align 16
+            r_s0 := a0
+            r_s1 := a1
+            r_s2 := a2
+            r_s3 := a3
+            r_s4 := a4
+            mem64[stack + frame.l5] = a5
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 12
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            mem64[stack + frame.e2] = t0
+            t0 := r_s1
+            mem64[stack + frame.e3] = t0
+            t0 := r_s1
+            a0 := t0
+            t0 = 31
+            a1 := t0
+            invoke cstr_len
+            t0 := r0
+            a3 := t0
+            a0 = mem64[stack + frame.e1]
+            a1 = mem64[stack + frame.e2]
+            a2 = mem64[stack + frame.e3]
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s0
+            t0 += 2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 44
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            mem64[stack + frame.e1] = t0
+            t0 = 24
+            mem64[stack + frame.e2] = t0
+            t0 := r_s2
+            mem64[stack + frame.e3] = t0
+            t0 := r_s2
+            a0 := t0
+            t0 = 23
+            a1 := t0
+            invoke cstr_len
+            t0 := r0
+            a3 := t0
+            a0 = mem64[stack + frame.e1]
+            a1 = mem64[stack + frame.e2]
+            a2 = mem64[stack + frame.e3]
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s0
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 68
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            mem64[stack + frame.e1] = t0
+            t0 = 48
+            mem64[stack + frame.e2] = t0
+            t0 := r_s3
+            mem64[stack + frame.e3] = t0
+            t0 := r_s3
+            a0 := t0
+            t0 = 47
+            a1 := t0
+            invoke cstr_len
+            t0 := r0
+            a3 := t0
+            a0 = mem64[stack + frame.e1]
+            a1 = mem64[stack + frame.e2]
+            a2 = mem64[stack + frame.e3]
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s0
+            t0 += 6
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 116
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            mem64[stack + frame.e1] = t0
+            t0 = 40
+            mem64[stack + frame.e2] = t0
+            t0 := r_s4
+            mem64[stack + frame.e3] = t0
+            t0 := r_s4
+            a0 := t0
+            t0 = 39
+            a1 := t0
+            invoke cstr_len
+            t0 := r0
+            a3 := t0
+            a0 = mem64[stack + frame.e1]
+            a1 = mem64[stack + frame.e2]
+            a2 = mem64[stack + frame.e3]
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s0
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l5]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+init_default_catalog:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0
+        frame save abi.lr, abi.s0, locals(e0: u64), align 16
+            r_s0 := a0
+            t0 := r_s0
+            t0 += 116
+            mem64[stack + frame.e0] = t0
+            t0 = 6
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            addr.near @t0, _hstr_1015
+            a1 := t0
+            addr.near @t0, _hstr_1016
+            a2 := t0
+            addr.near @t0, _hstr_1017
+            a3 := t0
+            addr.near @t0, _hstr_1018
+            a4 := t0
+            t0 = 0
+            a5 := t0
+            invoke set_catalog_entry
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            addr.near @t0, _hstr_1028
+            a1 := t0
+            addr.near @t0, _hstr_1029
+            a2 := t0
+            addr.near @t0, _hstr_1030
+            a3 := t0
+            addr.near @t0, _hstr_1031
+            a4 := t0
+            t0 = 0
+            a5 := t0
+            invoke set_catalog_entry
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            addr.near @t0, _hstr_1041
+            a1 := t0
+            addr.near @t0, _hstr_1042
+            a2 := t0
+            addr.near @t0, _hstr_1043
+            a3 := t0
+            addr.near @t0, _hstr_1044
+            a4 := t0
+            t0 = 0
+            a5 := t0
+            invoke set_catalog_entry
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 = 3
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            addr.near @t0, _hstr_1054
+            a1 := t0
+            addr.near @t0, _hstr_1055
+            a2 := t0
+            addr.near @t0, _hstr_1056
+            a3 := t0
+            addr.near @t0, _hstr_1057
+            a4 := t0
+            t0 = 0
+            a5 := t0
+            invoke set_catalog_entry
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 = 4
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            addr.near @t0, _hstr_1067
+            a1 := t0
+            addr.near @t0, _hstr_1068
+            a2 := t0
+            addr.near @t0, _hstr_1069
+            a3 := t0
+            addr.near @t0, _hstr_1070
+            a4 := t0
+            t0 = 0
+            a5 := t0
+            invoke set_catalog_entry
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 = 5
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            addr.near @t0, _hstr_1080
+            a1 := t0
+            addr.near @t0, _hstr_1081
+            a2 := t0
+            addr.near @t0, _hstr_1082
+            a3 := t0
+            addr.near @t0, _hstr_1083
+            a4 := t0
+            t0 = 1
+            a5 := t0
+            invoke set_catalog_entry
+        .ret:
+        end
+        ret
+    end
+
+align 4
+cat_label_ptr:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0
+        frame save abi.s0, align 16
+            r_s0 := a0
+            t0 := r_s0
+            t1 = 0
+            if t0 == t1 then
+            addr.near @t0, _hstr_1097
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 1
+            if t0 == t1 then
+            addr.near @t0, _hstr_1104
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 2
+            if t0 == t1 then
+            addr.near @t0, _hstr_1111
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 3
+            if t0 == t1 then
+            addr.near @t0, _hstr_1118
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 4
+            if t0 == t1 then
+            addr.near @t0, _hstr_1125
+            r0 := t0
+            goto .ret
+            end
+            addr.near @t0, _hstr_1128
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+cat_label_len:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0
+        frame save abi.s0, align 16
+            r_s0 := a0
+            t0 := r_s0
+            t1 = 0
+            if t0 == t1 then
+            t0 = 3
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 1
+            if t0 == t1 then
+            t0 = 11
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 2
+            if t0 == t1 then
+            t0 = 11
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 3
+            if t0 == t1 then
+            t0 = 8
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 4
+            if t0 == t1 then
+            t0 = 8
+            r0 := t0
+            goto .ret
+            end
+            t0 = 6
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+app_matches_filter:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64), align 16
+            r_s0 := a0
+            r_s1 := a1
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 116
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=u t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t0 += 72
+            t0 = mem32[t0]
+            t1 = 1
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L13
+            end
+            t0 := r_s0
+            t0 += 76
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 >u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L13:
+            if t0 == 0 then
+                goto .L12
+            end
+            t0 := r_s0
+            t0 += 88
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L12:
+            if t0 ~= 0 then
+            t0 := r_s0
+            t0 += 76
+            t0 = mem32[t0]
+            a0 := t0
+            invoke cat_label_ptr
+            t0 := r0
+            r_s2 := t0
+            t0 := r_s0
+            t0 += 76
+            t0 = mem32[t0]
+            a0 := t0
+            invoke cat_label_len
+            t0 := r0
+            r_s3 := t0
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 44
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 2
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a1 := t0
+            t0 := r_s2
+            a2 := t0
+            t0 := r_s3
+            a3 := t0
+            invoke streq_ci
+            t0 := r0
+            if t0 == 0 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            end
+            t0 := r_s0
+            t0 += 88
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            t0 = 1
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a1 := t0
+            t0 := r_s0
+            t0 += 168
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a2 := t0
+            t0 := r_s0
+            t0 += 88
+            t0 = mem32[t0]
+            a3 := t0
+            invoke contains_ci
+            t0 := r0
+            if t0 ~= 0 then
+            t0 = 1
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 44
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            t0 := r_s0
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 2
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a1 := t0
+            t0 := r_s0
+            t0 += 168
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a2 := t0
+            t0 := r_s0
+            t0 += 88
+            t0 = mem32[t0]
+            a3 := t0
+            invoke contains_ci
+            t0 := r0
+            if t0 ~= 0 then
+            t0 = 1
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+count_filtered_apps:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64), align 16
+            r_s2 := a0
+            t0 = 0
+            r_s1 := t0
+            t0 = 0
+            r_s0 := t0
+            .L14:
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 116
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=u t1 then
+                goto .L15
+            end
+            t0 := r_s2
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke app_matches_filter
+            t0 := r0
+            if t0 ~= 0 then
+            t0 := r_s1
+            t0 += 1
+            t0:32 := t0:32
+            r_s1 := t0
+            end
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            goto .L14
+            .L15:
+            t0 := r_s1
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+nth_filtered_app:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64), align 16
+            r_s2 := a0
+            r_s3 := a1
+            t0 = 0
+            r_s1 := t0
+            t0 = 0
+            r_s0 := t0
+            .L16:
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 116
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=u t1 then
+                goto .L17
+            end
+            t0 := r_s2
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke app_matches_filter
+            t0 := r0
+            if t0 ~= 0 then
+            t0 := r_s1
+            t1 := r_s3
+            if t0 == t1 then
+            t0 := r_s0
+            t0 = sext32(t0)
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s1
+            t0 += 1
+            t0:32 := t0:32
+            r_s1 := t0
+            end
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            goto .L16
+            .L17:
+            t0 = 1
+            t0 = -t0
+            t0 = sext32(t0)
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+is_leap_year:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1
+        frame save abi.lr, abi.s0, abi.s1, align 16
+            r_s1 := a0
+            t0 := r_s1
+            r_s0 := t0
+            t0 := r_s0
+            a0 := t0
+            t0 = 400
+            a1 := t0
+            invoke umod64
+            t0 := r0
+            t1 = 0
+            if t0 == t1 then
+            t0 = 1
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            a0 := t0
+            t0 = 100
+            a1 := t0
+            invoke umod64
+            t0 := r0
+            t1 = 0
+            if t0 == t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            a0 := t0
+            t0 = 4
+            a1 := t0
+            invoke umod64
+            t0 := r0
+            t1 = 0
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+days_in_month:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1
+        frame save abi.lr, abi.s0, abi.s1, align 16
+            r_s1 := a0
+            r_s0 := a1
+            t0 := r_s0
+            t1 = 2
+            if t0 == t1 then
+            t0 := r_s1
+            a0 := t0
+            invoke is_leap_year
+            t0 := r0
+            if t0 ~= 0 then
+            t0 = 29
+            r0 := t0
+            goto .ret
+            end
+            t0 = 28
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 4
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L20
+            end
+            t0 := r_s0
+            t1 = 6
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L20:
+            if t0 ~= 0 then
+                goto .L19
+            end
+            t0 := r_s0
+            t1 = 9
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L19:
+            if t0 ~= 0 then
+                goto .L18
+            end
+            t0 := r_s0
+            t1 = 11
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L18:
+            if t0 ~= 0 then
+            t0 = 30
+            r0 := t0
+            goto .ret
+            end
+            t0 = 31
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+day_of_week:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l5: u64, e0: u64), align 16
+            r_s3 := a0
+            r_s1 := a1
+            r_s4 := a2
+            t0 := r_s3
+            r_s2 := t0
+            t0 := r_s1
+            t1 = 3
+            if t0 <u t1 then
+            t0 := r_s2
+            t0 -= 1
+            r_s2 := t0
+            end
+            t0 = 0
+            r_s0 := t0
+            t0 := r_s1
+            t1 = 1
+            if t0 == t1 then
+            t0 = 0
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 2
+            if t0 == t1 then
+            t0 = 3
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 3
+            if t0 == t1 then
+            t0 = 2
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 4
+            if t0 == t1 then
+            t0 = 5
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 5
+            if t0 == t1 then
+            t0 = 0
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 6
+            if t0 == t1 then
+            t0 = 3
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 7
+            if t0 == t1 then
+            t0 = 5
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 8
+            if t0 == t1 then
+            t0 = 1
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 9
+            if t0 == t1 then
+            t0 = 4
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 10
+            if t0 == t1 then
+            t0 = 6
+            r_s0 := t0
+            else
+            t0 := r_s1
+            t1 = 11
+            if t0 == t1 then
+            t0 = 2
+            r_s0 := t0
+            else
+            t0 = 4
+            r_s0 := t0
+            end
+            end
+            end
+            end
+            end
+            end
+            end
+            end
+            end
+            end
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            a0 := t0
+            t0 = 4
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            a0 := t0
+            t0 = 100
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 -= t1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            a0 := t0
+            t0 = 400
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t1 := r_s0
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.l5] = t0
+            t0 = mem64[stack + frame.l5]
+            a0 := t0
+            t0 = 7
+            a1 := t0
+            invoke umod64
+            t0 := r0
+            t0:32 := t0:32
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+month_name_ptr:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0
+        frame save abi.s0, align 16
+            r_s0 := a0
+            t0 := r_s0
+            t1 = 1
+            if t0 == t1 then
+            addr.near @t0, _hstr_1620
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 2
+            if t0 == t1 then
+            addr.near @t0, _hstr_1627
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 3
+            if t0 == t1 then
+            addr.near @t0, _hstr_1634
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 4
+            if t0 == t1 then
+            addr.near @t0, _hstr_1641
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 5
+            if t0 == t1 then
+            addr.near @t0, _hstr_1648
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 6
+            if t0 == t1 then
+            addr.near @t0, _hstr_1655
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 7
+            if t0 == t1 then
+            addr.near @t0, _hstr_1662
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 8
+            if t0 == t1 then
+            addr.near @t0, _hstr_1669
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 9
+            if t0 == t1 then
+            addr.near @t0, _hstr_1676
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 10
+            if t0 == t1 then
+            addr.near @t0, _hstr_1683
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 11
+            if t0 == t1 then
+            addr.near @t0, _hstr_1690
+            r0 := t0
+            goto .ret
+            end
+            addr.near @t0, _hstr_1693
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+month_name_len:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0
+        frame save abi.s0, align 16
+            r_s0 := a0
+            t0 := r_s0
+            t1 = 1
+            if t0 == t1 then
+            t0 = 7
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 2
+            if t0 == t1 then
+            t0 = 8
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 3
+            if t0 == t1 then
+            t0 = 5
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 4
+            if t0 == t1 then
+            t0 = 5
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 5
+            if t0 == t1 then
+            t0 = 3
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 6
+            if t0 == t1 then
+            t0 = 4
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 7
+            if t0 == t1 then
+            t0 = 4
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 8
+            if t0 == t1 then
+            t0 = 6
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 9
+            if t0 == t1 then
+            t0 = 9
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 10
+            if t0 == t1 then
+            t0 = 7
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 11
+            if t0 == t1 then
+            t0 = 8
+            r0 := t0
+            goto .ret
+            end
+            t0 = 8
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+format_u32_buf:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l1: u64, l2: u64, l3: u64, l4: u8[16], e0: u64, e1: u64), align 16
+            mem64[stack + frame.l0] = a0
+            mem64[stack + frame.l1] = a1
+            mem64[stack + frame.l2] = a2
+            mem64[stack + frame.l3] = a3
+            t0 = 0
+            r_s0 := t0
+            t0 = mem64[stack + frame.l3]
+            r_s1 := t0
+            t0 := r_s1
+            t1 = 0
+            if t0 == t1 then
+            addr_stack @t0, frame.l4
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 48
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 = 1
+            r_s0 := t0
+            else
+            .L21:
+            t0 := r_s1
+            t1 = 0
+            if t0 >u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L23
+            end
+            t0 := r_s0
+            t1 = 12
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L23:
+            if t0 == 0 then
+                goto .L22
+            end
+            t0 := r_s1
+            a0 := t0
+            t0 = 10
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            r_s3 := t0
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = 10
+            t0 *= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 -= t1
+            r_s4 := t0
+            addr_stack @t0, frame.l4
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 48
+            t1 := r_s4
+            t0 += t1
+            t0 = zext8(t0)
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            t0 := r_s3
+            r_s1 := t0
+            goto .L21
+            .L22:
+            end
+            t0 = mem64[stack + frame.l1]
+            r_s2 := t0
+            .L24:
+            t0 := r_s0
+            t1 = 0
+            if t0 >u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L26
+            end
+            t0 := r_s2
+            t1 = mem64[stack + frame.l2]
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L26:
+            if t0 == 0 then
+                goto .L25
+            end
+            t0 := r_s0
+            t0 -= 1
+            t0:32 := t0:32
+            r_s0 := t0
+            t0 = mem64[stack + frame.l0]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l4
+            mem64[stack + frame.e1] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = mem8[t0]
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 := r_s2
+            t0 += 1
+            t0:32 := t0:32
+            r_s2 := t0
+            goto .L24
+            .L25:
+            t0 := r_s2
             r0 := t0
         .ret:
         end
@@ -1100,8 +2580,8 @@ format_clock:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l3: u64, l4: u64, l6: u64, l9: u64, l10: u64, l11: u64, l12: u64, e0: u64, e1: u64), align 16
-            r_s1 := a0
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l6: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u64, e0: u64, e1: u64), align 16
+            r_s2 := a0
             mem64[stack + frame.l1] = a1
             t0 = 12
             t1 = 60
@@ -1111,15 +2591,15 @@ format_clock:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
-            r_s4 := t0
-            t0 := r_s4
+            mem64[stack + frame.l2] = t0
+            t0 = mem64[stack + frame.l2]
             a0 := t0
             t0 = 1440
             a1 := t0
             invoke _gfx_udiv64
             t0 := r0
             mem64[stack + frame.l3] = t0
-            t0 := r_s4
+            t0 = mem64[stack + frame.l2]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l3]
             t1 = 1440
@@ -1136,10 +2616,10 @@ format_clock:
             invoke _gfx_udiv64
             t0 := r0
             t0:32 := t0:32
-            r_s3 := t0
+            mem64[stack + frame.l5] = t0
             t0 = mem64[stack + frame.l4]
             mem64[stack + frame.e0] = t0
-            t0 := r_s3
+            t0 = mem64[stack + frame.l5]
             t1 = 60
             t0 *= t1
             t0:32 := t0:32
@@ -1148,57 +2628,69 @@ format_clock:
             t0 -= t1
             t0:32 := t0:32
             mem64[stack + frame.l6] = t0
-            addr.near @t0, _hstr_867
-            r_s2 := t0
+            addr.near @t0, _hstr_1931
+            r_s4 := t0
             t0 = 0
-            r_s0 := t0
-            .L7:
-            t0 := r_s0
+            r_s1 := t0
+            .L27:
+            t0 := r_s1
             t1 = 7
             if t0 >=u t1 then
-                goto .L8
+                goto .L28
             end
-            t0 := r_s1
-            t0 += 64
+            t0 := r_s2
+            t0 += 144
             mem64[stack + frame.e0] = t0
-            t0 := r_s0
+            t0 := r_s1
             t1 = mem64[stack + frame.e0]
             t0 += t1
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
+            t0 := r_s4
             mem64[stack + frame.e1] = t0
-            t0 := r_s0
+            t0 := r_s1
             t1 = mem64[stack + frame.e1]
             t0 += t1
             t0 = mem8[t0]
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-            t0 := r_s0
+            t0 := r_s1
             t0 += 1
             t0:32 := t0:32
-            r_s0 := t0
-            goto .L7
-            .L8:
-            t0 := r_s3
-            a0 := t0
-            t0 = 10
-            a1 := t0
-            invoke _gfx_udiv64
-            t0 := r0
-            t0:32 := t0:32
-            mem64[stack + frame.l9] = t0
-            t0 := r_s3
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l9]
-            t1 = 10
-            t0 *= t1
-            t0:32 := t0:32
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 -= t1
-            t0:32 := t0:32
+            r_s1 := t0
+            goto .L27
+            .L28:
+            t0 = mem64[stack + frame.l5]
+            r_s3 := t0
+            t0 = 0
             mem64[stack + frame.l10] = t0
-            t0 = mem64[stack + frame.l6]
+            t0 := r_s2
+            t0 += 56
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            t0 := r_s3
+            t1 = 12
+            if t0 >=u t1 then
+            t0 = 1
+            mem64[stack + frame.l10] = t0
+            t0 := r_s3
+            t1 = 12
+            if t0 >u t1 then
+            t0 := r_s3
+            t0 -= 12
+            t0:32 := t0:32
+            r_s3 := t0
+            end
+            else
+            t0 := r_s3
+            t1 = 0
+            if t0 == t1 then
+            t0 = 12
+            r_s3 := t0
+            end
+            end
+            end
+            t0 := r_s3
             a0 := t0
             t0 = 10
             a1 := t0
@@ -1206,7 +2698,7 @@ format_clock:
             t0 := r0
             t0:32 := t0:32
             mem64[stack + frame.l11] = t0
-            t0 = mem64[stack + frame.l6]
+            t0 := r_s3
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l11]
             t1 = 10
@@ -1217,48 +2709,52 @@ format_clock:
             t0 -= t1
             t0:32 := t0:32
             mem64[stack + frame.l12] = t0
-            t0 := r_s1
-            t0 += 64
-            mem64[stack + frame.e0] = t0
-            t0 = 7
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
-            t0 = 48
-            t1 = mem64[stack + frame.l9]
-            t0 += t1
-            t0:32 := t0:32
-            t0 = zext8(t0)
-            t1 = mem64[stack + frame.e0]
-            mem8[t1] = t0
-            t0 := r_s1
-            t0 += 64
-            mem64[stack + frame.e0] = t0
-            t0 = 8
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
-            t0 = 48
-            t1 = mem64[stack + frame.l10]
-            t0 += t1
-            t0:32 := t0:32
-            t0 = zext8(t0)
-            t1 = mem64[stack + frame.e0]
-            mem8[t1] = t0
-            t0 := r_s1
-            t0 += 64
-            mem64[stack + frame.e0] = t0
-            t0 = 9
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
-            t0 = 58
-            t1 = mem64[stack + frame.e0]
-            mem8[t1] = t0
-            t0 := r_s1
-            t0 += 64
-            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l6]
+            a0 := t0
             t0 = 10
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t0:32 := t0:32
+            mem64[stack + frame.l13] = t0
+            t0 = mem64[stack + frame.l6]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l13]
+            t1 = 10
+            t0 *= t1
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 -= t1
+            t0:32 := t0:32
+            mem64[stack + frame.l14] = t0
+            t0 = 7
+            r_s0 := t0
+            t0 := r_s2
+            t0 += 56
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L29
+            end
+            t0 = mem64[stack + frame.l11]
+            t1 = 0
+            if t0 >u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L29:
+            if t0 ~= 0 then
+            t0 := r_s2
+            t0 += 144
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
             t1 = mem64[stack + frame.e0]
             t0 += t1
             mem64[stack + frame.e0] = t0
@@ -1269,10 +2765,15 @@ format_clock:
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-            t0 := r_s1
-            t0 += 64
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            end
+            t0 := r_s2
+            t0 += 144
             mem64[stack + frame.e0] = t0
-            t0 = 11
+            t0 := r_s0
             t1 = mem64[stack + frame.e0]
             t0 += t1
             mem64[stack + frame.e0] = t0
@@ -1283,20 +2784,136 @@ format_clock:
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-            t0 := r_s1
-            t0 += 64
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            t0 := r_s2
+            t0 += 144
             mem64[stack + frame.e0] = t0
-            t0 = 12
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 58
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            t0 := r_s2
+            t0 += 144
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 48
+            t1 = mem64[stack + frame.l13]
+            t0 += t1
+            t0:32 := t0:32
+            t0 = zext8(t0)
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            t0 := r_s2
+            t0 += 144
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 48
+            t1 = mem64[stack + frame.l14]
+            t0 += t1
+            t0:32 := t0:32
+            t0 = zext8(t0)
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            t0 := r_s2
+            t0 += 56
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            t0 := r_s2
+            t0 += 144
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 32
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            t0 = mem64[stack + frame.l10]
+            if t0 ~= 0 then
+            t0 := r_s2
+            t0 += 144
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 80
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            else
+            t0 := r_s2
+            t0 += 144
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 65
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            t0 := r_s2
+            t0 += 144
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 77
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            end
+            t0 := r_s2
+            t0 += 144
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
             t1 = mem64[stack + frame.e0]
             t0 += t1
             mem64[stack + frame.e0] = t0
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-            t0 := r_s1
+            t0 := r_s2
             t0 += 52
             mem64[stack + frame.e0] = t0
-            t0 = 12
+            t0 := r_s0
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
         .ret:
@@ -1397,6 +3014,48 @@ init:
             t0 := r_s0
             t0 += 56
             mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 60
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 64
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 68
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 72
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 76
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 80
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 84
+            mem64[stack + frame.e0] = t0
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
@@ -1405,11 +3064,74 @@ init:
             mem64[stack + frame.e0] = t0
             t0 = 0
             t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 168
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
             t0 += t1
             mem64[stack + frame.e0] = t0
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
+            t0 := r_s0
+            t0 += 92
+            mem64[stack + frame.e0] = t0
+            t0 = 2026
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 96
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 100
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 104
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 108
+            mem64[stack + frame.e0] = t0
+            t0 = 100
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 112
+            mem64[stack + frame.e0] = t0
+            t0 = 100
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 120
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 124
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 136
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem64[t1] = t0
+            t0 := r_s0
+            a0 := t0
+            invoke init_default_catalog
             t0 := r_s0
             a0 := t0
             t0 = 0
@@ -1422,7 +3144,7 @@ init:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -1490,7 +3212,7 @@ on_configure:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -1648,7 +3370,7 @@ on_window_list:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L9
+                goto .L30
             end
             t0 := r_s0
             t0 += 8
@@ -1664,7 +3386,7 @@ on_window_list:
             else
                 t0 = 0
             end
-            .L9:
+            .L30:
             if t0 ~= 0 then
             t0 := r_s0
             t0 += 8
@@ -1681,7 +3403,7 @@ on_window_list:
             t1 = 0
             if t0 ~= t1 then
             t0 := r_s0
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -1693,24 +3415,1161 @@ on_window_list:
     end
 
 align 4
+on_app_catalog:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l6: u64, e0: u64, e1: u64), align 16
+            r_s1 := a0
+            mem64[stack + frame.l1] = a1
+            mem64[stack + frame.l2] = a2
+            t0 = mem64[stack + frame.l2]
+            mem64[stack + frame.e0] = t0
+            t0 = 24
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <u t1 then
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l1]
+            mem64[stack + frame.l3] = t0
+            t0 = mem64[stack + frame.l3]
+            t0 += 16
+            t0 = mem32[t0]
+            mem64[stack + frame.l4] = t0
+            t0 = mem64[stack + frame.l4]
+            t1 = 0
+            if t0 == t1 then
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l4]
+            t1 = 24
+            if t0 >u t1 then
+            t0 = 24
+            mem64[stack + frame.l4] = t0
+            end
+            t0 = 24
+            t0:32 := t0:32
+            mem64[stack + frame.l5] = t0
+            t0 = 152
+            t0:32 := t0:32
+            mem64[stack + frame.l6] = t0
+            t0 = 0
+            r_s0 := t0
+            t0 = 0
+            r_s3 := t0
+            .L31:
+            t0 := r_s3
+            t1 = mem64[stack + frame.l4]
+            if t0 >=u t1 then
+                goto .L32
+            end
+            t0 = mem64[stack + frame.l5]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = mem64[stack + frame.l6]
+            t0 *= t1
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0:32 := t0:32
+            r_s4 := t0
+            t0 := r_s4
+            t1 = mem64[stack + frame.l6]
+            t0 += t1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.l2]
+            if t0 >u t1 then
+            goto .L32
+            end
+            t0 = mem64[stack + frame.l1]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            r_s2 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e1] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 32
+            a1 := t0
+            t0 := r_s2
+            t0 += 8
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s2
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e1] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 44
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 24
+            a1 := t0
+            t0 := r_s2
+            t0 += 40
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s2
+            t0 += 2
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e1] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 68
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 48
+            a1 := t0
+            t0 := r_s2
+            t0 += 64
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s2
+            t0 += 4
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 6
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e1] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 116
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 40
+            a1 := t0
+            t0 := r_s2
+            t0 += 112
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s2
+            t0 += 6
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            t0 := r_s3
+            t0 += 1
+            t0:32 := t0:32
+            r_s3 := t0
+            goto .L31
+            .L32:
+            t0 := r_s0
+            t1 = 24
+            if t0 <u t1 then
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            addr.near @t0, _hstr_2739
+            a1 := t0
+            addr.near @t0, _hstr_2740
+            a2 := t0
+            addr.near @t0, _hstr_2741
+            a3 := t0
+            addr.near @t0, _hstr_2742
+            a4 := t0
+            t0 = 1
+            a5 := t0
+            invoke set_catalog_entry
+            t0 := r_s0
+            t0 += 1
+            t0:32 := t0:32
+            r_s0 := t0
+            end
+            t0 := r_s0
+            t1 = 0
+            if t0 >u t1 then
+            t0 := r_s1
+            t0 += 116
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 84
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 80
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+        .ret:
+        end
+        ret
+    end
+
+align 4
+on_prefs:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, e0: u64), align 16
+            r_s0 := a0
+            mem64[stack + frame.l1] = a1
+            mem64[stack + frame.l2] = a2
+            t0 = mem64[stack + frame.l2]
+            mem64[stack + frame.e0] = t0
+            t0 = 40
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <u t1 then
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l1]
+            r_s1 := t0
+            t0 = 0
+            r_s2 := t0
+            t0 := r_s1
+            t0 += 16
+            t0 = mem32[t0]
+            movi @t1, 4294967295
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L33
+            end
+            t0 := r_s1
+            t0 += 16
+            t0 = mem32[t0]
+            t1 = 100
+            if t0 <=u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L33:
+            if t0 ~= 0 then
+            t0 := r_s0
+            t0 += 60
+            t0 = mem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 16
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 ~= t1 then
+            t0 := r_s0
+            t0 += 60
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 16
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 1
+            r_s2 := t0
+            end
+            end
+            t0 := r_s1
+            t0 += 36
+            t0 = mem32[t0]
+            movi @t1, 4294967295
+            if t0 ~= t1 then
+            t0 = 0
+            r_s3 := t0
+            t0 := r_s1
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 = 1
+            r_s3 := t0
+            end
+            t0 := r_s0
+            t0 += 64
+            t0 = mem32[t0]
+            t1 := r_s3
+            if t0 ~= t1 then
+            t0 := r_s0
+            t0 += 64
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 1
+            r_s2 := t0
+            end
+            end
+            t0 := r_s1
+            t0 += 32
+            t0 = mem32[t0]
+            movi @t1, 4294967295
+            if t0 ~= t1 then
+            t0 = 0
+            r_s4 := t0
+            t0 := r_s1
+            t0 += 32
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 = 1
+            r_s4 := t0
+            end
+            t0 := r_s0
+            t0 += 56
+            t0 = mem32[t0]
+            t1 := r_s4
+            if t0 ~= t1 then
+            t0 := r_s0
+            t0 += 56
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            a0 := t0
+            t0 := r_s0
+            t0 += 48
+            t0 = mem32[t0]
+            a1 := t0
+            invoke format_clock
+            t0 = 1
+            r_s2 := t0
+            end
+            end
+            t0 := r_s2
+            t1 = 0
+            if t0 ~= t1 then
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+        .ret:
+        end
+        ret
+    end
+
+align 4
+on_notify:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, l3: u64, l4: u64, l6: u64, e0: u64, e1: u64), align 16
+            r_s0 := a0
+            mem64[stack + frame.l1] = a1
+            mem64[stack + frame.l2] = a2
+            mem64[stack + frame.l3] = a3
+            mem64[stack + frame.l4] = a4
+            t0 = mem64[stack + frame.l4]
+            a0 := t0
+            invoke clear_action
+            t0 = mem64[stack + frame.l2]
+            mem64[stack + frame.e0] = t0
+            t0 = 220
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <u t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l1]
+            r_s4 := t0
+            t0 := r_s0
+            t0 += 120
+            t0 = mem32[t0]
+            mem64[stack + frame.l6] = t0
+            t0 = mem64[stack + frame.l6]
+            t1 = 8
+            if t0 >=u t1 then
+            t0 = 8
+            t0 -= 1
+            t0:32 := t0:32
+            mem64[stack + frame.l6] = t0
+            end
+            t0 = mem64[stack + frame.l6]
+            r_s3 := t0
+            .L34:
+            t0 := r_s3
+            t1 = 0
+            if t0 <=u t1 then
+                goto .L35
+            end
+            t0 := r_s3
+            r_s1 := t0
+            t0 := r_s3
+            t0 -= 1
+            t0:32 := t0:32
+            r_s2 := t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 48
+            a1 := t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 4
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 6
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 60
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 96
+            a1 := t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 60
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 6
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 156
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 40
+            a1 := t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 156
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 8
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s3
+            t0 -= 1
+            t0:32 := t0:32
+            r_s3 := t0
+            goto .L34
+            .L35:
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 16
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 48
+            a1 := t0
+            t0 := r_s4
+            t0 += 28
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s4
+            t0 += 20
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 6
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 60
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 96
+            a1 := t0
+            t0 := r_s4
+            t0 += 76
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s4
+            t0 += 22
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            t0 := r_s4
+            t0 += 24
+            t0 = mem16[t0]
+            t1 = 0
+            if t0 >u t1 then
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 156
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 40
+            a1 := t0
+            t0 := r_s4
+            t0 += 172
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s4
+            t0 += 24
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            else
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 3944
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 156
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 40
+            a1 := t0
+            addr.near @t0, _hstr_3205
+            a2 := t0
+            t0 = 18
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t0 = zext16(t0)
+            t1 = mem64[stack + frame.e0]
+            mem16[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 120
+            t0 = mem32[t0]
+            t1 = 8
+            if t0 <u t1 then
+            t0 := r_s0
+            t0 += 120
+            mem64[stack + frame.e0] = t0
+            t0 = mem32[t0]
+            t0 += 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 64
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L36
+            end
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L36:
+            if t0 ~= 0 then
+            t0 := r_s0
+            t0 += 124
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 136
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l3]
+            movi @t1, 4000000000
+            t0 += t1
+            t1 = mem64[stack + frame.e0]
+            mem64[t1] = t0
+            t0 = mem64[stack + frame.l4]
+            mem64[stack + frame.e0] = t0
+            t0 = 5
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = mem64[stack + frame.l4]
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 112
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = mem64[stack + frame.l4]
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 5
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+on_desktop_menu:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u64, e0: u64), align 16
+            r_s0 := a0
+            mem64[stack + frame.l1] = a1
+            mem64[stack + frame.l2] = a2
+            r_s3 := a3
+            t0 := r_s3
+            a0 := t0
+            invoke clear_action
+            t0 = mem64[stack + frame.l1]
+            r_s2 := t0
+            t0 = mem64[stack + frame.l2]
+            r_s1 := t0
+            t0 := r_s0
+            t0 = smem32[t0]
+            t0 -= 208
+            t0 = sext32(t0)
+            t0 -= 8
+            t0 = sext32(t0)
+            r_s4 := t0
+            t0 := r_s4
+            t1 = 8
+            if t0 <s t1 then
+            t0 = 8
+            r_s4 := t0
+            end
+            t0 := r_s2
+            t1 = 8
+            if t0 <s t1 then
+            t0 = 8
+            r_s2 := t0
+            end
+            t0 := r_s2
+            t1 := r_s4
+            if t0 >s t1 then
+            t0 := r_s4
+            r_s2 := t0
+            end
+            t0 := r_s1
+            t1 = 32
+            if t0 <s t1 then
+            t0 = 32
+            r_s1 := t0
+            end
+            t0 := r_s1
+            t1 = 560
+            if t0 >s t1 then
+            t0 = 560
+            r_s1 := t0
+            end
+            t0 := r_s0
+            t0 += 108
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 112
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 36
+            mem64[stack + frame.e0] = t0
+            t0 = 6
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 124
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 40
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 44
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s3
+            mem64[stack + frame.e0] = t0
+            t0 = 5
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s3
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 148
+            t0 = sext32(t0)
+            t0 += 12
+            t0 = sext32(t0)
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s3
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 5
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
 on_clock_tick:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64), align 16
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64), align 16
             r_s0 := a0
-            r_s2 := a1
-            t0 := r_s2
+            r_s3 := a1
+            r_s1 := a2
+            t0 := r_s1
+            a0 := t0
+            invoke clear_action
+            t0 := r_s3
             a0 := t0
             movi @t0, 60000000000
             a1 := t0
             invoke _gfx_udiv64
             t0 := r0
             t0:32 := t0:32
-            r_s1 := t0
-            t0 := r_s1
+            r_s2 := t0
+            t0 := r_s2
             mem64[stack + frame.e0] = t0
             t0 := r_s0
             t0 += 48
@@ -1721,21 +4580,174 @@ on_clock_tick:
             t0 := r_s0
             t0 += 48
             mem64[stack + frame.e0] = t0
-            t0 := r_s1
+            t0 := r_s2
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
             a0 := t0
-            t0 := r_s1
+            t0 := r_s2
             a1 := t0
             invoke format_clock
             t0 := r_s0
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             end
+            t0 := r_s0
+            t0 += 124
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L37
+            end
+            t0 := r_s3
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 136
+            t0 = mem64[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L37:
+            if t0 ~= 0 then
+            t0 := r_s0
+            t0 += 124
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 = 5
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 28
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 5
+            r0 := t0
+            goto .ret
+            end
+            end
+            t0 = 0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+cal_card_x:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1
+        frame save abi.s0, abi.s1, align 16
+            r_s1 := a0
+            t0 := r_s1
+            t0 = smem32[t0]
+            t0 -= 300
+            t0 = sext32(t0)
+            t0 >>>= 1
+            r_s0 := t0
+            t0 := r_s0
+            t1 = 8
+            if t0 <s t1 then
+            t0 = 8
+            r_s0 := t0
+            end
+            t0 := r_s0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+net_card_x:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1
+        frame save abi.s0, abi.s1, align 16
+            r_s1 := a0
+            t0 := r_s1
+            t0 = smem32[t0]
+            t0 -= 272
+            t0 = sext32(t0)
+            t0 -= 44
+            t0 = sext32(t0)
+            r_s0 := t0
+            t0 := r_s0
+            t1 = 8
+            if t0 <s t1 then
+            t0 = 8
+            r_s0 := t0
+            end
+            t0 := r_s0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+notif_card_x:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1
+        frame save abi.s0, abi.s1, align 16
+            r_s1 := a0
+            t0 := r_s1
+            t0 = smem32[t0]
+            t0 -= 300
+            t0 = sext32(t0)
+            t0 -= 20
+            t0 = sext32(t0)
+            r_s0 := t0
+            t0 := r_s0
+            t1 = 8
+            if t0 <s t1 then
+            t0 = 8
+            r_s0 := t0
+            end
+            t0 := r_s0
+            r0 := t0
         .ret:
         end
         ret
@@ -1771,17 +4783,45 @@ quick_card_x:
     end
 
 align 4
-hit_test:
+toast_card_x:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l2: u64, l3: u64, l4: u64, l5: u64, l6: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l14: u64, l16: u64, l18: u64, e0: u64), align 16
-            mem64[stack + frame.l0] = a0
-            r_s4 := a1
-            mem64[stack + frame.l2] = a2
-            t0 = mem64[stack + frame.l2]
+        let r_s0 @ abi.s0, r_s1 @ abi.s1
+        frame save abi.s0, abi.s1, align 16
+            r_s1 := a0
+            t0 := r_s1
+            t0 = smem32[t0]
+            t0 -= 300
+            t0 = sext32(t0)
+            t0 -= 8
+            t0 = sext32(t0)
+            r_s0 := t0
+            t0 := r_s0
+            t1 = 8
+            if t0 <s t1 then
+            t0 = 8
+            r_s0 := t0
+            end
+            t0 := r_s0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+hit_test_top_bar:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64), align 16
+            r_s2 := a0
+            r_s0 := a1
+            t0 := r_s0
             t1 = 0
             if t0 >=s t1 then
                 t0 = 1
@@ -1789,9 +4829,190 @@ hit_test:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L10
+                goto .L38
             end
-            t0 = mem64[stack + frame.l2]
+            t0 := r_s0
+            t1 = 116
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L38:
+            if t0 ~= 0 then
+            t0 = 1
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t0 = smem32[t0]
+            t0 -= 96
+            t0 = sext32(t0)
+            r_s1 := t0
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 50
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L39
+            end
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 = smem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L39:
+            if t0 ~= 0 then
+            t0 = 5
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 22
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L40
+            end
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 50
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L40:
+            if t0 ~= 0 then
+            t0 = 4
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 -= 8
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L41
+            end
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 22
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L41:
+            if t0 ~= 0 then
+            t0 = 3
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t0 = smem32[t0]
+            t0 >>>= 1
+            r_s3 := t0
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t0 -= 72
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L42
+            end
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t0 += 72
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L42:
+            if t0 ~= 0 then
+            t0 = 2
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+hit_test:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l3: u64, l5: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u64, l15: u64, l16: u64, l17: u64, l18: u64, l19: u64, l20: u64, l21: u64, l22: u64, l23: u64, l24: u64, l25: u64, l26: u64, l27: u64, l28: u64, l29: u64, l30: u64, l31: u64, l32: u64, l33: u64, l34: u64, l35: u64, l36: u64, l38: u64, l39: u64, l40: u64, l41: u64, l42: u64, l43: u64, e0: u64, e1: u64), align 16
+            r_s0 := a0
+            mem64[stack + frame.l1] = a1
+            r_s2 := a2
+            t0 := r_s2
+            t1 = 0
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L43
+            end
+            t0 := r_s2
             mem64[stack + frame.e0] = t0
             t0 = 28
             t0 = sext32(t0)
@@ -1802,98 +5023,95 @@ hit_test:
             else
                 t0 = 0
             end
-            .L10:
+            .L43:
             if t0 ~= 0 then
-            t0 := r_s4
+            t0 := r_s0
+            a0 := t0
+            t0 = mem64[stack + frame.l1]
+            a1 := t0
+            invoke hit_test_top_bar
+            goto .ret
+            end
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
             t1 = 0
-            if t0 >=s t1 then
+            if t0 == t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L11
+                goto .L44
             end
-            t0 := r_s4
-            t1 = 116
-            if t0 <s t1 then
+            t0 := r_s0
+            t0 += 124
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L11:
+            .L44:
             if t0 ~= 0 then
-            t0 = 1
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s4
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l0]
-            t0 = smem32[t0]
-            t0 -= 108
-            t0 = sext32(t0)
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            if t0 >=s t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            if t0 == 0 then
-                goto .L12
-            end
-            t0 := r_s4
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l0]
-            t0 = smem32[t0]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            if t0 <s t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            .L12:
-            if t0 ~= 0 then
-            t0 = 3
-            r0 := t0
-            goto .ret
-            end
-            t0 = mem64[stack + frame.l0]
-            t0 = smem32[t0]
-            t0 >>>= 1
+            t0 := r_s0
+            a0 := t0
+            invoke toast_card_x
+            t0 := r0
             mem64[stack + frame.l3] = t0
-            t0 := r_s4
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l3]
-            t0 -= 64
-            t0 = sext32(t0)
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
+            t0 = mem64[stack + frame.l1]
+            t1 = mem64[stack + frame.l3]
             if t0 >=s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L13
+                goto .L47
             end
-            t0 := r_s4
+            t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l3]
-            t0 += 64
+            t0 += 300
             t0 = sext32(t0)
             t1 := t0
             t0 = mem64[stack + frame.e0]
-            if t0 <=s t1 then
+            if t0 <s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L13:
+            .L47:
+            if t0 == 0 then
+                goto .L46
+            end
+            t0 := r_s2
+            t1 = 34
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L46:
+            if t0 == 0 then
+                goto .L45
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 34
+            t0 += 70
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L45:
             if t0 ~= 0 then
-            t0 = 2
+            t0 = 202
             r0 := t0
             goto .ret
             end
@@ -1901,12 +5119,12 @@ hit_test:
             r0 := t0
             goto .ret
             end
-            t0 = mem64[stack + frame.l0]
+            t0 := r_s0
             t0 += 36
             t0 = mem32[t0]
             t1 = 1
             if t0 == t1 then
-            t0 := r_s4
+            t0 = mem64[stack + frame.l1]
             t1 = 8
             if t0 <s t1 then
                 t0 = 1
@@ -1914,12 +5132,12 @@ hit_test:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L16
+                goto .L50
             end
-            t0 := r_s4
+            t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e0] = t0
             t0 = 8
-            t0 += 440
+            t0 += 456
             t0 = sext32(t0)
             t1 := t0
             t0 = mem64[stack + frame.e0]
@@ -1928,25 +5146,25 @@ hit_test:
             else
                 t0 = 0
             end
-            .L16:
+            .L50:
             if t0 ~= 0 then
-                goto .L15
+                goto .L49
             end
-            t0 = mem64[stack + frame.l2]
+            t0 := r_s2
             t1 = 32
             if t0 <s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L15:
+            .L49:
             if t0 ~= 0 then
-                goto .L14
+                goto .L48
             end
-            t0 = mem64[stack + frame.l2]
+            t0 := r_s2
             mem64[stack + frame.e0] = t0
             t0 = 32
-            t0 += 336
+            t0 += 392
             t0 = sext32(t0)
             t1 := t0
             t0 = mem64[stack + frame.e0]
@@ -1955,49 +5173,161 @@ hit_test:
             else
                 t0 = 0
             end
-            .L14:
+            .L48:
             if t0 ~= 0 then
             t0 = 0
             r0 := t0
             goto .ret
             end
-            t0 = 8
-            t0 += 16
+            t0 = mem64[stack + frame.l1]
+            t0 -= 8
             t0 = sext32(t0)
-            mem64[stack + frame.l4] = t0
-            t0 = 32
-            t0 += 62
+            r_s1 := t0
+            t0 := r_s2
+            t0 -= 32
             t0 = sext32(t0)
             mem64[stack + frame.l5] = t0
-            t0 = 0
-            mem64[stack + frame.l6] = t0
-            t0 = 0
-            r_s0 := t0
-            .L17:
-            t0 := r_s0
-            t1 = 6
-            if t0 >=u t1 then
-                goto .L18
+            t0 = mem64[stack + frame.l5]
+            t1 = 12
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
             end
-            t0 = mem64[stack + frame.l0]
-            a0 := t0
+            if t0 == 0 then
+                goto .L51
+            end
+            t0 = mem64[stack + frame.l5]
+            t1 = 40
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L51:
+            if t0 ~= 0 then
+            t0 := r_s1
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L52
+            end
+            t0 := r_s1
+            t1 = 44
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L52:
+            if t0 ~= 0 then
+            t0 = 10
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s1
+            t1 = 44
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L53
+            end
+            t0 := r_s1
+            t1 = 74
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L53:
+            if t0 ~= 0 then
+            t0 = 11
+            r0 := t0
+            goto .ret
+            end
+            end
             t0 := r_s0
+            t0 += 72
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            t0 = 0
+            r_s3 := t0
+            t0 := r_s0
+            t0 += 80
+            t0 = mem32[t0]
+            t1 = 9
+            t0 *= t1
+            t0:32 := t0:32
+            mem64[stack + frame.l7] = t0
+            t0 = 0
+            mem64[stack + frame.l8] = t0
+            .L54:
+            t0 = mem64[stack + frame.l8]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 116
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=u t1 then
+                goto .L55
+            end
+            t0 := r_s0
+            a0 := t0
+            t0 = mem64[stack + frame.l8]
             a1 := t0
-            invoke app_matches_search
+            invoke app_matches_filter
             t0 := r0
             if t0 ~= 0 then
-            t0 = mem64[stack + frame.l6]
+            t0 := r_s3
+            t1 = mem64[stack + frame.l7]
+            if t0 >=u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L56
+            end
+            t0 := r_s3
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l7]
+            t0 += 9
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L56:
+            if t0 ~= 0 then
+            t0 := r_s3
+            t1 = mem64[stack + frame.l7]
+            t0 -= t1
+            t0:32 := t0:32
+            mem64[stack + frame.l9] = t0
+            t0 = mem64[stack + frame.l9]
             a0 := t0
             t0 = 3
             a1 := t0
             invoke _gfx_udiv64
             t0 := r0
             t0 = sext32(t0)
-            mem64[stack + frame.l8] = t0
-            t0 = mem64[stack + frame.l6]
+            mem64[stack + frame.l10] = t0
+            t0 = mem64[stack + frame.l9]
             t0 = sext32(t0)
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l8]
+            t0 = mem64[stack + frame.l10]
             t1 = 3
             t0 *= t1
             t0 = sext32(t0)
@@ -2005,70 +5335,43 @@ hit_test:
             t0 = mem64[stack + frame.e0]
             t0 -= t1
             t0 = sext32(t0)
-            mem64[stack + frame.l9] = t0
-            t0 = mem64[stack + frame.l4]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l9]
-            t1 = 136
-            t0 *= t1
-            t0 = sext32(t0)
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 += t1
-            t0 = sext32(t0)
-            mem64[stack + frame.l10] = t0
-            t0 = mem64[stack + frame.l5]
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l8]
-            t1 = 124
-            t0 *= t1
-            t0 = sext32(t0)
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 += t1
-            t0 = sext32(t0)
             mem64[stack + frame.l11] = t0
-            t0 := r_s4
-            t1 = mem64[stack + frame.l10]
-            if t0 >=s t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            if t0 == 0 then
-                goto .L21
-            end
-            t0 := r_s4
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l10]
-            t0 += 128
-            t0 = sext32(t0)
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            if t0 <s t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            .L21:
-            if t0 == 0 then
-                goto .L20
-            end
-            t0 = mem64[stack + frame.l2]
-            t1 = mem64[stack + frame.l11]
-            if t0 >=s t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            .L20:
-            if t0 == 0 then
-                goto .L19
-            end
-            t0 = mem64[stack + frame.l2]
+            t0 = 16
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l11]
-            t0 += 114
+            t1 = 142
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l12] = t0
+            t0 = 54
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = 106
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l13] = t0
+            t0 := r_s1
+            t1 = mem64[stack + frame.l12]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L59
+            end
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l12]
+            t0 += 136
             t0 = sext32(t0)
             t1 := t0
             t0 = mem64[stack + frame.e0]
@@ -2077,11 +5380,38 @@ hit_test:
             else
                 t0 = 0
             end
-            .L19:
-            if t0 ~= 0 then
-            t0 = 10
+            .L59:
+            if t0 == 0 then
+                goto .L58
+            end
+            t0 = mem64[stack + frame.l5]
+            t1 = mem64[stack + frame.l13]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L58:
+            if t0 == 0 then
+                goto .L57
+            end
+            t0 = mem64[stack + frame.l5]
             mem64[stack + frame.e0] = t0
-            t0 := r_s0
+            t0 = mem64[stack + frame.l13]
+            t0 += 98
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L57:
+            if t0 ~= 0 then
+            t0 = 100
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l8]
             t0 = sext32(t0)
             t1 := t0
             t0 = mem64[stack + frame.e0]
@@ -2090,44 +5420,1045 @@ hit_test:
             r0 := t0
             goto .ret
             end
-            t0 = mem64[stack + frame.l6]
-            t0 += 1
-            t0:32 := t0:32
-            mem64[stack + frame.l6] = t0
             end
-            t0 := r_s0
+            t0 := r_s3
             t0 += 1
             t0:32 := t0:32
-            r_s0 := t0
-            goto .L17
-            .L18:
+            r_s3 := t0
+            end
+            t0 = mem64[stack + frame.l8]
+            t0 += 1
+            t0:32 := t0:32
+            mem64[stack + frame.l8] = t0
+            goto .L54
+            .L55:
+            t0 := r_s3
+            t1 = 9
+            if t0 >u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L61
+            end
+            t0 = mem64[stack + frame.l5]
+            t1 = 368
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L61:
+            if t0 == 0 then
+                goto .L60
+            end
+            t0 = mem64[stack + frame.l5]
+            t1 = 390
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L60:
+            if t0 ~= 0 then
+            t0 := r_s3
+            t0 += 8
+            t0:32 := t0:32
+            a0 := t0
+            t0 = 9
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t0:32 := t0:32
+            mem64[stack + frame.l14] = t0
+            t0 = mem64[stack + frame.l14]
+            t1 = 3
+            if t0 >u t1 then
+            t0 = 3
+            mem64[stack + frame.l14] = t0
+            end
+            t0 = 456
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l14]
+            t0 = sext32(t0)
+            t1 = 20
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 -= t1
+            t0 = sext32(t0)
+            t0 >>>= 1
+            mem64[stack + frame.l15] = t0
+            t0 = 0
+            mem64[stack + frame.l16] = t0
+            .L62:
+            t0 = mem64[stack + frame.l16]
+            t1 = mem64[stack + frame.l14]
+            if t0 >=u t1 then
+                goto .L63
+            end
+            t0 = mem64[stack + frame.l15]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l16]
+            t0 = sext32(t0)
+            t1 = 20
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l17] = t0
+            t0 := r_s1
+            t1 = mem64[stack + frame.l17]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L64
+            end
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l17]
+            t0 += 16
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L64:
+            if t0 ~= 0 then
+            t0 = 30
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l16]
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l16]
+            t0 += 1
+            t0:32 := t0:32
+            mem64[stack + frame.l16] = t0
+            goto .L62
+            .L63:
+            end
+            else
+            t0 := r_s1
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L66
+            end
+            t0 := r_s1
+            t1 = 128
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L66:
+            if t0 == 0 then
+                goto .L65
+            end
+            t0 = mem64[stack + frame.l5]
+            t1 = 54
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L65:
+            if t0 ~= 0 then
+            t0 = mem64[stack + frame.l5]
+            t0 -= 54
+            t0 = sext32(t0)
+            a0 := t0
+            t0 = 34
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t0 = sext32(t0)
+            mem64[stack + frame.l18] = t0
+            t0 = mem64[stack + frame.l18]
+            t1 = 0
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L67
+            end
+            t0 = mem64[stack + frame.l18]
+            mem64[stack + frame.e0] = t0
+            t0 = 6
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L67:
+            if t0 ~= 0 then
+            t0 = 20
+            t1 = mem64[stack + frame.l18]
+            t0 += t1
+            t0 = sext32(t0)
+            r0 := t0
+            goto .ret
+            end
+            end
+            t0 := r_s1
+            t1 = 138
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L69
+            end
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 = 456
+            t0 -= 14
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L69:
+            if t0 == 0 then
+                goto .L68
+            end
+            t0 = mem64[stack + frame.l5]
+            t1 = 54
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L68:
+            if t0 ~= 0 then
+            t0 = mem64[stack + frame.l5]
+            t0 -= 54
+            t0 = sext32(t0)
+            a0 := t0
+            t0 = 44
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t0 = sext32(t0)
+            mem64[stack + frame.l19] = t0
+            t0 = mem64[stack + frame.l19]
+            t1 = 0
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L70
+            end
+            t0 = mem64[stack + frame.l19]
+            t1 = 7
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L70:
+            if t0 ~= 0 then
+            t0 := r_s0
+            a0 := t0
+            t0 = mem64[stack + frame.l19]
+            t0:32 := t0:32
+            a1 := t0
+            invoke nth_filtered_app
+            t0 := r0
+            mem64[stack + frame.l20] = t0
+            t0 = mem64[stack + frame.l20]
+            t1 = 0
+            if t0 >=s t1 then
+            t0 = 100
+            t1 = mem64[stack + frame.l20]
+            t0 += t1
+            t0 = sext32(t0)
+            r0 := t0
+            goto .ret
+            end
+            end
+            end
+            end
             t0 = 0
             r0 := t0
             goto .ret
             end
-            t0 = mem64[stack + frame.l0]
+            t0 := r_s0
             t0 += 36
             t0 = mem32[t0]
             t1 = 2
             if t0 == t1 then
-            t0 = mem64[stack + frame.l0]
+            t0 := r_s0
             a0 := t0
-            invoke quick_card_x
+            invoke cal_card_x
             t0 := r0
-            mem64[stack + frame.l12] = t0
-            t0 := r_s4
-            t1 = mem64[stack + frame.l12]
+            mem64[stack + frame.l21] = t0
+            t0 = mem64[stack + frame.l1]
+            t1 = mem64[stack + frame.l21]
             if t0 <s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L24
+                goto .L73
             end
-            t0 := r_s4
+            t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l12]
+            t0 = mem64[stack + frame.l21]
+            t0 += 300
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L73:
+            if t0 ~= 0 then
+                goto .L72
+            end
+            t0 := r_s2
+            t1 = 32
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L72:
+            if t0 ~= 0 then
+                goto .L71
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 32
+            t0 += 316
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L71:
+            if t0 ~= 0 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l1]
+            t1 = mem64[stack + frame.l21]
+            t0 -= t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l22] = t0
+            t0 := r_s2
+            t0 -= 32
+            t0 = sext32(t0)
+            mem64[stack + frame.l23] = t0
+            t0 = mem64[stack + frame.l23]
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L74
+            end
+            t0 = mem64[stack + frame.l23]
+            t1 = 42
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L74:
+            if t0 ~= 0 then
+            t0 = mem64[stack + frame.l22]
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L75
+            end
+            t0 = mem64[stack + frame.l22]
+            t1 = 42
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L75:
+            if t0 ~= 0 then
+            t0 = 140
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l22]
+            t1 = 196
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L76
+            end
+            t0 = mem64[stack + frame.l22]
+            t1 = 224
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L76:
+            if t0 ~= 0 then
+            t0 = 141
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l22]
+            t1 = 230
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L77
+            end
+            t0 = mem64[stack + frame.l22]
+            t1 = 286
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L77:
+            if t0 ~= 0 then
+            t0 = 142
+            r0 := t0
+            goto .ret
+            end
+            end
+            t0 = mem64[stack + frame.l23]
+            t1 = 70
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L80
+            end
+            t0 = mem64[stack + frame.l23]
+            t1 = 250
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L80:
+            if t0 == 0 then
+                goto .L79
+            end
+            t0 = mem64[stack + frame.l22]
+            t1 = 18
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L79:
+            if t0 == 0 then
+                goto .L78
+            end
+            t0 = mem64[stack + frame.l22]
+            mem64[stack + frame.e0] = t0
+            t0 = 18
+            mem64[stack + frame.e1] = t0
+            t0 = 7
+            t1 = 38
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L78:
+            if t0 ~= 0 then
+            t0 = mem64[stack + frame.l22]
+            t0 -= 18
+            t0 = sext32(t0)
+            a0 := t0
+            t0 = 38
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t0:32 := t0:32
+            mem64[stack + frame.l24] = t0
+            t0 = mem64[stack + frame.l23]
+            t0 -= 70
+            t0 = sext32(t0)
+            a0 := t0
+            t0 = 30
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t0:32 := t0:32
+            mem64[stack + frame.l25] = t0
+            t0 := r_s0
+            t0 += 92
+            t0 = mem32[t0]
+            a0 := t0
+            t0 := r_s0
+            t0 += 96
+            t0 = mem32[t0]
+            a1 := t0
+            t0 = 1
+            a2 := t0
+            invoke day_of_week
+            t0 := r0
+            mem64[stack + frame.l26] = t0
+            t0 := r_s0
+            t0 += 92
+            t0 = mem32[t0]
+            a0 := t0
+            t0 := r_s0
+            t0 += 96
+            t0 = mem32[t0]
+            a1 := t0
+            invoke days_in_month
+            t0 := r0
+            mem64[stack + frame.l27] = t0
+            t0 = mem64[stack + frame.l25]
+            t1 = 7
+            t0 *= t1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.l24]
+            t0 += t1
+            t0:32 := t0:32
+            mem64[stack + frame.l28] = t0
+            t0 = mem64[stack + frame.l28]
+            t1 = mem64[stack + frame.l26]
+            if t0 >=u t1 then
+            t0 = mem64[stack + frame.l28]
+            t1 = mem64[stack + frame.l26]
+            t0 -= t1
+            t0:32 := t0:32
+            t0 += 1
+            t0:32 := t0:32
+            mem64[stack + frame.l29] = t0
+            t0 = mem64[stack + frame.l29]
+            t1 = 1
+            if t0 >=u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L81
+            end
+            t0 = mem64[stack + frame.l29]
+            t1 = mem64[stack + frame.l27]
+            if t0 <=u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L81:
+            if t0 ~= 0 then
+            t0 = 150
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l29]
+            t0 -= 1
+            t0:32 := t0:32
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            r0 := t0
+            goto .ret
+            end
+            end
+            end
+            t0 = mem64[stack + frame.l23]
+            t1 = 272
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L84
+            end
+            t0 = mem64[stack + frame.l23]
+            t1 = 306
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L84:
+            if t0 == 0 then
+                goto .L83
+            end
+            t0 = mem64[stack + frame.l22]
+            t1 = 136
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L83:
+            if t0 == 0 then
+                goto .L82
+            end
+            t0 = mem64[stack + frame.l22]
+            mem64[stack + frame.e0] = t0
+            t0 = 300
+            t0 -= 14
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L82:
+            if t0 ~= 0 then
+            t0 = 143
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 3
+            if t0 == t1 then
+            t0 := r_s0
+            a0 := t0
+            invoke net_card_x
+            t0 := r0
+            mem64[stack + frame.l30] = t0
+            t0 = mem64[stack + frame.l1]
+            t1 = mem64[stack + frame.l30]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L87
+            end
+            t0 = mem64[stack + frame.l1]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l30]
+            t0 += 272
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L87:
+            if t0 ~= 0 then
+                goto .L86
+            end
+            t0 := r_s2
+            t1 = 32
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L86:
+            if t0 ~= 0 then
+                goto .L85
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 32
+            t0 += 180
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L85:
+            if t0 ~= 0 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l1]
+            t1 = mem64[stack + frame.l30]
+            t0 -= t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l31] = t0
+            t0 := r_s2
+            t0 -= 32
+            t0 = sext32(t0)
+            mem64[stack + frame.l32] = t0
+            t0 = mem64[stack + frame.l32]
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L90
+            end
+            t0 = mem64[stack + frame.l32]
+            t1 = 50
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L90:
+            if t0 == 0 then
+                goto .L89
+            end
+            t0 = mem64[stack + frame.l31]
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L89:
+            if t0 == 0 then
+                goto .L88
+            end
+            t0 = mem64[stack + frame.l31]
+            mem64[stack + frame.e0] = t0
+            t0 = 272
+            t0 -= 14
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L88:
+            if t0 ~= 0 then
+            t0 = 190
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l32]
+            t1 = 136
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L93
+            end
+            t0 = mem64[stack + frame.l32]
+            t1 = 170
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L93:
+            if t0 == 0 then
+                goto .L92
+            end
+            t0 = mem64[stack + frame.l31]
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L92:
+            if t0 == 0 then
+                goto .L91
+            end
+            t0 = mem64[stack + frame.l31]
+            mem64[stack + frame.e0] = t0
+            t0 = 272
+            t0 -= 14
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L91:
+            if t0 ~= 0 then
+            t0 = 191
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 4
+            if t0 == t1 then
+            t0 := r_s0
+            a0 := t0
+            invoke notif_card_x
+            t0 := r0
+            mem64[stack + frame.l33] = t0
+            t0 = mem64[stack + frame.l1]
+            t1 = mem64[stack + frame.l33]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L96
+            end
+            t0 = mem64[stack + frame.l1]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l33]
+            t0 += 300
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L96:
+            if t0 ~= 0 then
+                goto .L95
+            end
+            t0 := r_s2
+            t1 = 32
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L95:
+            if t0 ~= 0 then
+                goto .L94
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 32
+            t0 += 270
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L94:
+            if t0 ~= 0 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l1]
+            t1 = mem64[stack + frame.l33]
+            t0 -= t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l34] = t0
+            t0 := r_s2
+            t0 -= 32
+            t0 = sext32(t0)
+            mem64[stack + frame.l35] = t0
+            t0 = mem64[stack + frame.l35]
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L99
+            end
+            t0 = mem64[stack + frame.l35]
+            t1 = 50
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L99:
+            if t0 == 0 then
+                goto .L98
+            end
+            t0 = mem64[stack + frame.l34]
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L98:
+            if t0 == 0 then
+                goto .L97
+            end
+            t0 = mem64[stack + frame.l34]
+            mem64[stack + frame.e0] = t0
+            t0 = 300
+            t0 -= 14
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L97:
+            if t0 ~= 0 then
+            t0 = 200
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l35]
+            t1 = 228
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L102
+            end
+            t0 = mem64[stack + frame.l35]
+            t1 = 260
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L102:
+            if t0 == 0 then
+                goto .L101
+            end
+            t0 = mem64[stack + frame.l34]
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L101:
+            if t0 == 0 then
+                goto .L100
+            end
+            t0 = mem64[stack + frame.l34]
+            mem64[stack + frame.e0] = t0
+            t0 = 300
+            t0 -= 14
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L100:
+            if t0 ~= 0 then
+            t0 = 201
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 5
+            if t0 == t1 then
+            t0 := r_s0
+            a0 := t0
+            invoke quick_card_x
+            t0 := r0
+            mem64[stack + frame.l36] = t0
+            t0 = mem64[stack + frame.l1]
+            t1 = mem64[stack + frame.l36]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L105
+            end
+            t0 = mem64[stack + frame.l1]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l36]
             t0 += 268
             t0 = sext32(t0)
             t1 := t0
@@ -2137,25 +6468,25 @@ hit_test:
             else
                 t0 = 0
             end
-            .L24:
+            .L105:
             if t0 ~= 0 then
-                goto .L23
+                goto .L104
             end
-            t0 = mem64[stack + frame.l2]
+            t0 := r_s2
             t1 = 32
             if t0 <s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L23:
+            .L104:
             if t0 ~= 0 then
-                goto .L22
+                goto .L103
             end
-            t0 = mem64[stack + frame.l2]
+            t0 := r_s2
             mem64[stack + frame.e0] = t0
             t0 = 32
-            t0 += 244
+            t0 += 248
             t0 = sext32(t0)
             t1 := t0
             t0 = mem64[stack + frame.e0]
@@ -2164,22 +6495,22 @@ hit_test:
             else
                 t0 = 0
             end
-            .L22:
+            .L103:
             if t0 ~= 0 then
             t0 = 0
             r0 := t0
             goto .ret
             end
-            t0 := r_s4
-            t1 = mem64[stack + frame.l12]
+            t0 = mem64[stack + frame.l1]
+            t1 = mem64[stack + frame.l36]
             t0 -= t1
             t0 = sext32(t0)
-            r_s1 := t0
-            t0 = mem64[stack + frame.l2]
+            r_s4 := t0
+            t0 := r_s2
             t0 -= 32
             t0 = sext32(t0)
-            mem64[stack + frame.l14] = t0
-            t0 = mem64[stack + frame.l14]
+            mem64[stack + frame.l38] = t0
+            t0 = mem64[stack + frame.l38]
             t1 = 14
             if t0 >=s t1 then
                 t0 = 1
@@ -2187,31 +6518,31 @@ hit_test:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L27
+                goto .L108
             end
-            t0 = mem64[stack + frame.l14]
+            t0 = mem64[stack + frame.l38]
             t1 = 50
             if t0 <s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L27:
+            .L108:
             if t0 == 0 then
-                goto .L26
+                goto .L107
             end
-            t0 := r_s1
+            t0 := r_s4
             t1 = 14
             if t0 >=s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L26:
+            .L107:
             if t0 == 0 then
-                goto .L25
+                goto .L106
             end
-            t0 := r_s1
+            t0 := r_s4
             mem64[stack + frame.e0] = t0
             t0 = 268
             t0 -= 14
@@ -2223,13 +6554,13 @@ hit_test:
             else
                 t0 = 0
             end
-            .L25:
+            .L106:
             if t0 ~= 0 then
-            t0 = 30
+            t0 = 210
             r0 := t0
             goto .ret
             end
-            t0 = mem64[stack + frame.l14]
+            t0 = mem64[stack + frame.l38]
             t1 = 76
             if t0 >=s t1 then
                 t0 = 1
@@ -2237,28 +6568,28 @@ hit_test:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L28
+                goto .L109
             end
-            t0 = mem64[stack + frame.l14]
+            t0 = mem64[stack + frame.l38]
             t1 = 112
             if t0 <s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L28:
+            .L109:
             if t0 ~= 0 then
             t0 = 0
-            r_s2 := t0
-            .L29:
-            t0 := r_s2
+            mem64[stack + frame.l39] = t0
+            .L110:
+            t0 = mem64[stack + frame.l39]
             t1 = 8
             if t0 >=s t1 then
-                goto .L30
+                goto .L111
             end
             t0 = 16
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
+            t0 = mem64[stack + frame.l39]
             t1 = 30
             t0 *= t1
             t0 = sext32(t0)
@@ -2266,20 +6597,20 @@ hit_test:
             t0 = mem64[stack + frame.e0]
             t0 += t1
             t0 = sext32(t0)
-            mem64[stack + frame.l16] = t0
-            t0 := r_s1
-            t1 = mem64[stack + frame.l16]
+            mem64[stack + frame.l40] = t0
+            t0 := r_s4
+            t1 = mem64[stack + frame.l40]
             if t0 >=s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L31
+                goto .L112
             end
-            t0 := r_s1
+            t0 := r_s4
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l16]
+            t0 = mem64[stack + frame.l40]
             t0 += 24
             t0 = sext32(t0)
             t1 := t0
@@ -2289,52 +6620,52 @@ hit_test:
             else
                 t0 = 0
             end
-            .L31:
+            .L112:
             if t0 ~= 0 then
-            t0 = 40
-            t1 := r_s2
+            t0 = 220
+            t1 = mem64[stack + frame.l39]
             t0 += t1
             t0 = sext32(t0)
             r0 := t0
             goto .ret
             end
-            t0 := r_s2
+            t0 = mem64[stack + frame.l39]
             t0 += 1
             t0 = sext32(t0)
-            r_s2 := t0
-            goto .L29
-            .L30:
+            mem64[stack + frame.l39] = t0
+            goto .L110
+            .L111:
             end
-            t0 = mem64[stack + frame.l14]
-            t1 = 136
+            t0 = mem64[stack + frame.l38]
+            t1 = 128
             if t0 >=s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L32
+                goto .L113
             end
-            t0 = mem64[stack + frame.l14]
-            t1 = 172
+            t0 = mem64[stack + frame.l38]
+            t1 = 158
             if t0 <s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L32:
+            .L113:
             if t0 ~= 0 then
             t0 = 0
-            r_s3 := t0
-            .L33:
-            t0 := r_s3
+            mem64[stack + frame.l41] = t0
+            .L114:
+            t0 = mem64[stack + frame.l41]
             t1 = 3
             if t0 >=s t1 then
-                goto .L34
+                goto .L115
             end
             t0 = 16
             mem64[stack + frame.e0] = t0
-            t0 := r_s3
+            t0 = mem64[stack + frame.l41]
             t1 = 80
             t0 *= t1
             t0 = sext32(t0)
@@ -2342,20 +6673,20 @@ hit_test:
             t0 = mem64[stack + frame.e0]
             t0 += t1
             t0 = sext32(t0)
-            mem64[stack + frame.l18] = t0
-            t0 := r_s1
-            t1 = mem64[stack + frame.l18]
+            mem64[stack + frame.l42] = t0
+            t0 := r_s4
+            t1 = mem64[stack + frame.l42]
             if t0 >=s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L35
+                goto .L116
             end
-            t0 := r_s1
+            t0 := r_s4
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l18]
+            t0 = mem64[stack + frame.l42]
             t0 += 74
             t0 = sext32(t0)
             t1 := t0
@@ -2365,55 +6696,55 @@ hit_test:
             else
                 t0 = 0
             end
-            .L35:
+            .L116:
             if t0 ~= 0 then
-            t0 = 50
-            t1 := r_s3
+            t0 = 230
+            t1 = mem64[stack + frame.l41]
             t0 += t1
             t0 = sext32(t0)
             r0 := t0
             goto .ret
             end
-            t0 := r_s3
+            t0 = mem64[stack + frame.l41]
             t0 += 1
             t0 = sext32(t0)
-            r_s3 := t0
-            goto .L33
-            .L34:
+            mem64[stack + frame.l41] = t0
+            goto .L114
+            .L115:
             end
-            t0 = mem64[stack + frame.l14]
-            t1 = 192
+            t0 = mem64[stack + frame.l38]
+            t1 = 160
             if t0 >=s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L38
+                goto .L119
             end
-            t0 = mem64[stack + frame.l14]
-            t1 = 232
+            t0 = mem64[stack + frame.l38]
+            t1 = 188
             if t0 <s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L38:
+            .L119:
             if t0 == 0 then
-                goto .L37
+                goto .L118
             end
-            t0 := r_s1
+            t0 := r_s4
             t1 = 14
             if t0 >=s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L37:
+            .L118:
             if t0 == 0 then
-                goto .L36
+                goto .L117
             end
-            t0 := r_s1
+            t0 := r_s4
             mem64[stack + frame.e0] = t0
             t0 = 268
             t0 -= 14
@@ -2425,12 +6756,252 @@ hit_test:
             else
                 t0 = 0
             end
-            .L36:
+            .L117:
             if t0 ~= 0 then
-            t0 = 60
+            t0 = 235
             r0 := t0
             goto .ret
             end
+            t0 = mem64[stack + frame.l38]
+            t1 = 196
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L122
+            end
+            t0 = mem64[stack + frame.l38]
+            t1 = 236
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L122:
+            if t0 == 0 then
+                goto .L121
+            end
+            t0 := r_s4
+            t1 = 14
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L121:
+            if t0 == 0 then
+                goto .L120
+            end
+            t0 := r_s4
+            mem64[stack + frame.e0] = t0
+            t0 = 268
+            t0 -= 14
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L120:
+            if t0 ~= 0 then
+            t0 = 240
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 6
+            if t0 == t1 then
+            t0 = mem64[stack + frame.l1]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 108
+            t0 = smem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L125
+            end
+            t0 = mem64[stack + frame.l1]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 108
+            t0 = smem32[t0]
+            t0 += 208
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L125:
+            if t0 ~= 0 then
+                goto .L124
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 112
+            t0 = smem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L124:
+            if t0 ~= 0 then
+                goto .L123
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 112
+            t0 = smem32[t0]
+            t0 += 148
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L123:
+            if t0 ~= 0 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 112
+            t0 = smem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 -= t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l43] = t0
+            t0 = mem64[stack + frame.l43]
+            t1 = 8
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L126
+            end
+            t0 = mem64[stack + frame.l43]
+            t1 = 40
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L126:
+            if t0 ~= 0 then
+            t0 = 250
+            t0 = sext32(t0)
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l43]
+            t1 = 40
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L127
+            end
+            t0 = mem64[stack + frame.l43]
+            t1 = 72
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L127:
+            if t0 ~= 0 then
+            t0 = 250
+            t0 += 1
+            t0 = sext32(t0)
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l43]
+            t1 = 78
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L128
+            end
+            t0 = mem64[stack + frame.l43]
+            t1 = 110
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L128:
+            if t0 ~= 0 then
+            t0 = 250
+            t0 += 2
+            t0 = sext32(t0)
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l43]
+            t1 = 110
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L129
+            end
+            t0 = mem64[stack + frame.l43]
+            t1 = 142
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L129:
+            if t0 ~= 0 then
+            t0 = 250
+            t0 += 3
+            t0 = sext32(t0)
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r0 := t0
+            goto .ret
             end
             t0 = 0
             r0 := t0
@@ -2457,6 +7028,12 @@ set_popover:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s1
+            t0 += 124
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
             t0 += 40
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -2469,7 +7046,7 @@ set_popover:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s1
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -2483,13 +7060,13 @@ set_popover:
             t1 = 1
             if t0 == t1 then
             t0 := r_s1
-            t0 += 56
+            t0 += 88
             mem64[stack + frame.e0] = t0
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s1
-            t0 += 88
+            t0 += 168
             mem64[stack + frame.e0] = t0
             t0 = 0
             t1 = mem64[stack + frame.e0]
@@ -2498,10 +7075,22 @@ set_popover:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
+            t0 := r_s1
+            t0 += 84
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 80
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
             t0 := r_s0
             t0 += 16
             mem64[stack + frame.e0] = t0
-            t0 = 380
+            t0 = 432
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
@@ -2517,7 +7106,55 @@ set_popover:
             t0 := r_s0
             t0 += 16
             mem64[stack + frame.e0] = t0
-            t0 = 284
+            t0 = 360
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 := r_s2
+            t1 = 3
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 224
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 := r_s2
+            t1 = 4
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 314
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 := r_s2
+            t1 = 5
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 288
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
@@ -2541,6 +7178,261 @@ set_popover:
             mem32[t1] = t0
             end
             end
+            end
+            end
+            end
+        .ret:
+        end
+        ret
+    end
+
+align 4
+zone_to_popover:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0
+        frame save abi.s0, align 16
+            r_s0 := a0
+            t0 := r_s0
+            t1 = 1
+            if t0 == t1 then
+            t0 = 1
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 2
+            if t0 == t1 then
+            t0 = 2
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 3
+            if t0 == t1 then
+            t0 = 3
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 4
+            if t0 == t1 then
+            t0 = 4
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s0
+            t1 = 5
+            if t0 == t1 then
+            t0 = 5
+            r0 := t0
+            goto .ret
+            end
+            t0 = 0
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+trigger_app_launch:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(e0: u64, e1: u64), align 16
+            r_s1 := a0
+            r_s2 := a1
+            r_s0 := a2
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 116
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=u t1 then
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s1
+            t0 += 36
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 8
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 = 3
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 28
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 28
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 24
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 40
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 64
+            a1 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 68
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a2 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 += 4
+            t0 = mem16[t0]
+            t0:32 := t0:32
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 := r_s0
+            t0 = mem32[t0]
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+trigger_path_launch:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(e0: u64, e1: u64), align 16
+            r_s1 := a0
+            r_s2 := a1
+            r_s3 := a2
+            r_s0 := a3
+            t0 := r_s1
+            t0 += 36
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 28
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 24
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 40
+            mem64[stack + frame.e1] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e1]
+            t0 += t1
+            a0 := t0
+            t0 = 64
+            a1 := t0
+            t0 := r_s2
+            a2 := t0
+            t0 := r_s3
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 1
+            r0 := t0
         .ret:
         end
         ret
@@ -2553,9 +7445,9 @@ on_pointer:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, l3: u64, l4: u64, l6: u64, l7: u64, l10: u64, l11: u64, e0: u64, e1: u64, e2: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, l3: u64, l4: u64, l6: u64, l7: u64, l9: u64, l11: u64, l12: u64, e0: u64, e1: u64), align 16
             r_s0 := a0
-            r_s3 := a1
+            r_s4 := a1
             mem64[stack + frame.l2] = a2
             mem64[stack + frame.l3] = a3
             mem64[stack + frame.l4] = a4
@@ -2569,7 +7461,7 @@ on_pointer:
             t0 = mem64[stack + frame.l3]
             t0 >>>= 8
             mem64[stack + frame.l7] = t0
-            t0 := r_s3
+            t0 := r_s4
             t1 = 3
             if t0 == t1 then
             t0 := r_s0
@@ -2584,7 +7476,7 @@ on_pointer:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -2602,8 +7494,8 @@ on_pointer:
             a2 := t0
             invoke hit_test
             t0 := r0
-            r_s4 := t0
-            t0 := r_s3
+            r_s3 := t0
+            t0 := r_s4
             t1 = 2
             if t0 == t1 then
                 t0 = 1
@@ -2611,18 +7503,115 @@ on_pointer:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L39
+                goto .L130
             end
-            t0 := r_s3
+            t0 := r_s4
             t1 = 1
             if t0 == t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L39:
+            .L130:
             if t0 ~= 0 then
-            t0 := r_s4
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L133
+            end
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 6
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L133:
+            if t0 == 0 then
+                goto .L132
+            end
+            t0 = mem64[stack + frame.l7]
+            t1 = 0
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L132:
+            if t0 == 0 then
+                goto .L131
+            end
+            t0 = mem64[stack + frame.l7]
+            mem64[stack + frame.e0] = t0
+            t0 = 28
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L131:
+            if t0 ~= 0 then
+            t0 := r_s3
+            a0 := t0
+            invoke zone_to_popover
+            t0 := r0
+            mem64[stack + frame.l9] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = 0
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L134
+            end
+            t0 = mem64[stack + frame.l9]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 36
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L134:
+            if t0 ~= 0 then
+            t0 := r_s0
+            a0 := t0
+            t0 = mem64[stack + frame.l9]
+            a1 := t0
+            t0 := r_s1
+            a2 := t0
+            invoke set_popover
+            t0 := r_s0
+            t0 += 40
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 = mem32[t0]
+            r0 := t0
+            goto .ret
+            end
+            end
+            t0 := r_s3
             mem64[stack + frame.e0] = t0
             t0 := r_s0
             t0 += 40
@@ -2633,11 +7622,11 @@ on_pointer:
             t0 := r_s0
             t0 += 40
             mem64[stack + frame.e0] = t0
-            t0 := r_s4
+            t0 := r_s3
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -2647,7 +7636,7 @@ on_pointer:
             r0 := t0
             goto .ret
             end
-            t0 := r_s3
+            t0 := r_s4
             t1 = 4
             if t0 == t1 then
                 t0 = 1
@@ -2655,7 +7644,7 @@ on_pointer:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L40
+                goto .L135
             end
             t0 = mem64[stack + frame.l4]
             t1 = 1
@@ -2664,12 +7653,12 @@ on_pointer:
             else
                 t0 = 0
             end
-            .L40:
+            .L135:
             if t0 ~= 0 then
             t0 := r_s0
             t0 += 44
             mem64[stack + frame.e0] = t0
-            t0 := r_s4
+            t0 := r_s3
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
@@ -2682,18 +7671,18 @@ on_pointer:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L42
+                goto .L137
             end
-            t0 := r_s4
+            t0 := r_s3
             t1 = 0
             if t0 == t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L42:
+            .L137:
             if t0 == 0 then
-                goto .L41
+                goto .L136
             end
             t0 = mem64[stack + frame.l7]
             mem64[stack + frame.e0] = t0
@@ -2706,7 +7695,7 @@ on_pointer:
             else
                 t0 = 0
             end
-            .L41:
+            .L136:
             if t0 ~= 0 then
             t0 := r_s0
             a0 := t0
@@ -2724,7 +7713,7 @@ on_pointer:
             r0 := t0
             goto .ret
             end
-            t0 := r_s3
+            t0 := r_s4
             t1 = 5
             if t0 == t1 then
                 t0 = 1
@@ -2732,7 +7721,7 @@ on_pointer:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L43
+                goto .L138
             end
             t0 = mem64[stack + frame.l4]
             t1 = 1
@@ -2741,7 +7730,7 @@ on_pointer:
             else
                 t0 = 0
             end
-            .L43:
+            .L138:
             if t0 ~= 0 then
             t0 := r_s0
             t0 += 44
@@ -2761,28 +7750,33 @@ on_pointer:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L44
+                goto .L139
             end
             t0 := r_s2
-            t1 := r_s4
+            t1 := r_s3
             if t0 ~= t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L44:
+            .L139:
             if t0 ~= 0 then
             t0 = 0
             r0 := t0
             goto .ret
             end
             t0 := r_s2
-            t1 = 1
-            if t0 == t1 then
+            a0 := t0
+            invoke zone_to_popover
+            t0 := r0
+            mem64[stack + frame.l11] = t0
+            t0 = mem64[stack + frame.l11]
+            t1 = 0
+            if t0 ~= t1 then
             t0 := r_s0
             t0 += 36
             t0 = mem32[t0]
-            t1 = 1
+            t1 = mem64[stack + frame.l11]
             if t0 == t1 then
             t0 := r_s0
             a0 := t0
@@ -2794,7 +7788,7 @@ on_pointer:
             else
             t0 := r_s0
             a0 := t0
-            t0 = 1
+            t0 = mem64[stack + frame.l11]
             a1 := t0
             t0 := r_s1
             a2 := t0
@@ -2806,47 +7800,104 @@ on_pointer:
             goto .ret
             end
             t0 := r_s2
-            t1 = 3
+            t1 = 202
             if t0 == t1 then
             t0 := r_s0
-            t0 += 36
-            t0 = mem32[t0]
-            t1 = 2
-            if t0 == t1 then
-            t0 := r_s0
-            a0 := t0
+            t0 += 124
+            mem64[stack + frame.e0] = t0
             t0 = 0
-            a1 := t0
-            t0 := r_s1
-            a2 := t0
-            invoke set_popover
-            else
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
             t0 := r_s0
-            a0 := t0
-            t0 = 2
-            a1 := t0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
             t0 := r_s1
-            a2 := t0
-            invoke set_popover
-            end
+            mem64[stack + frame.e0] = t0
+            t0 = 5
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
             t0 := r_s1
-            t0 = mem32[t0]
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 28
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 20
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 5
             r0 := t0
             goto .ret
             end
             t0 := r_s2
             t1 = 10
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 72
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 84
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 11
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 72
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 84
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 20
             if t0 >=s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L45
+                goto .L140
             end
             t0 := r_s2
             mem64[stack + frame.e0] = t0
-            t0 = 10
+            t0 = 20
             mem64[stack + frame.e1] = t0
             t0 = 6
             t0 = sext32(t0)
@@ -2861,249 +7912,46 @@ on_pointer:
             else
                 t0 = 0
             end
-            .L45:
+            .L140:
             if t0 ~= 0 then
+            t0 := r_s0
+            t0 += 76
+            mem64[stack + frame.e0] = t0
             t0 := r_s2
-            t0 -= 10
+            t0 -= 20
             t0 = sext32(t0)
             t0:32 := t0:32
-            mem64[stack + frame.l10] = t0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
             t0 := r_s0
-            t0 += 36
+            t0 += 84
             mem64[stack + frame.e0] = t0
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            t0 = mem64[stack + frame.l10]
-            t1 = 5
-            if t0 == t1 then
-            t0 := r_s1
-            mem64[stack + frame.e0] = t0
-            t0 = 3
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 16
-            mem64[stack + frame.e0] = t0
-            t0 = 28
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 20
-            mem64[stack + frame.e0] = t0
             t0 = 0
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            else
-            t0 := r_s1
-            mem64[stack + frame.e0] = t0
-            t0 = 1
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 16
-            mem64[stack + frame.e0] = t0
-            t0 = 28
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 20
-            mem64[stack + frame.e0] = t0
-            t0 = 0
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 24
-            mem64[stack + frame.e0] = t0
-            t0 := r_s1
-            t0 += 32
-            mem64[stack + frame.e1] = t0
-            t0 = 0
-            t1 = mem64[stack + frame.e1]
-            t0 += t1
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l10]
-            a0 := t0
-            invoke app_path_ptr
-            t0 := r0
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l10]
-            a0 := t0
-            invoke app_path_len
-            t0 := r0
-            a2 := t0
-            a0 = mem64[stack + frame.e1]
-            a1 = mem64[stack + frame.e2]
-            invoke copy_path
-            t0 := r0
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            end
-            t0 := r_s1
-            t0 = mem32[t0]
             r0 := t0
             goto .ret
             end
             t0 := r_s2
             t1 = 30
-            if t0 == t1 then
-            t0 := r_s0
-            t0 += 12
-            t0 = mem32[t0]
-            mem64[stack + frame.e0] = t0
-            t0 = 1
-            t0:32 := t0:32
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            if t0 == t1 then
-            t0 := r_s0
-            t0 += 12
-            mem64[stack + frame.e0] = t0
-            t0 = 0
-            t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            else
-            t0 := r_s0
-            t0 += 12
-            mem64[stack + frame.e0] = t0
-            t0 = 1
-            t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            end
-            t0 := r_s0
-            t0 += 60
-            mem64[stack + frame.e0] = t0
-            t0 = 1
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            mem64[stack + frame.e0] = t0
-            t0 = 2
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 4
-            mem64[stack + frame.e0] = t0
-            t0 := r_s0
-            t0 += 12
-            t0 = mem32[t0]
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 8
-            mem64[stack + frame.e0] = t0
-            t0 := r_s0
-            t0 += 16
-            t0 = mem32[t0]
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 12
-            mem64[stack + frame.e0] = t0
-            t0 := r_s0
-            t0 += 8
-            t0 = mem32[t0]
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 = mem32[t0]
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s2
-            t1 = 40
             if t0 >=s t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L46
+                goto .L141
             end
             t0 := r_s2
             mem64[stack + frame.e0] = t0
-            t0 = 40
-            t0 += 8
-            t0 = sext32(t0)
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            if t0 <s t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            .L46:
-            if t0 ~= 0 then
-            t0 := r_s0
-            t0 += 16
-            mem64[stack + frame.e0] = t0
-            t0 := r_s2
-            t0 -= 40
-            t0 = sext32(t0)
-            t0:32 := t0:32
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s0
-            t0 += 60
-            mem64[stack + frame.e0] = t0
-            t0 = 1
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            mem64[stack + frame.e0] = t0
-            t0 = 2
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 4
-            mem64[stack + frame.e0] = t0
-            t0 := r_s0
-            t0 += 12
-            t0 = mem32[t0]
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 8
-            mem64[stack + frame.e0] = t0
-            t0 := r_s0
-            t0 += 16
-            t0 = mem32[t0]
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 12
-            mem64[stack + frame.e0] = t0
-            t0 := r_s0
-            t0 += 8
-            t0 = mem32[t0]
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 = mem32[t0]
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s2
-            t1 = 50
-            if t0 >=s t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            if t0 == 0 then
-                goto .L47
-            end
-            t0 := r_s2
-            mem64[stack + frame.e0] = t0
-            t0 = 50
+            t0 = 30
             t0 += 3
             t0 = sext32(t0)
             t1 := t0
@@ -3113,13 +7961,530 @@ on_pointer:
             else
                 t0 = 0
             end
-            .L47:
+            .L141:
+            if t0 ~= 0 then
+            t0 := r_s0
+            t0 += 80
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 -= 30
+            t0 = sext32(t0)
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 100
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L142
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 100
+            mem64[stack + frame.e1] = t0
+            t0 = 24
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L142:
+            if t0 ~= 0 then
+            t0 := r_s0
+            a0 := t0
+            t0 := r_s2
+            t0 -= 100
+            t0 = sext32(t0)
+            t0:32 := t0:32
+            a1 := t0
+            t0 := r_s1
+            a2 := t0
+            invoke trigger_app_launch
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 140
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 96
+            t0 = mem32[t0]
+            t1 = 1
+            if t0 <=u t1 then
+            t0 := r_s0
+            t0 += 96
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 92
+            t0 = mem32[t0]
+            t1 = 1970
+            if t0 >u t1 then
+            t0 := r_s0
+            t0 += 92
+            mem64[stack + frame.e0] = t0
+            t0 = mem32[t0]
+            t0 -= 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            else
+            t0 := r_s0
+            t0 += 96
+            mem64[stack + frame.e0] = t0
+            t0 = mem32[t0]
+            t0 -= 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 141
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 96
+            t0 = mem32[t0]
+            t1 = 12
+            if t0 >=u t1 then
+            t0 := r_s0
+            t0 += 96
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 92
+            mem64[stack + frame.e0] = t0
+            t0 = mem32[t0]
+            t0 += 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 := r_s0
+            t0 += 96
+            mem64[stack + frame.e0] = t0
+            t0 = mem32[t0]
+            t0 += 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 142
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 92
+            mem64[stack + frame.e0] = t0
+            t0 = 2026
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 96
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 104
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 100
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 143
+            if t0 == t1 then
+            t0 := r_s0
+            a0 := t0
+            addr.near @t0, _hstr_5558
+            a1 := t0
+            t0 = 18
+            a2 := t0
+            t0 := r_s1
+            a3 := t0
+            invoke trigger_path_launch
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 150
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L143
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 150
+            t0 += 31
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L143:
+            if t0 ~= 0 then
+            t0 := r_s0
+            t0 += 104
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 -= 150
+            t0 = sext32(t0)
+            t0 += 1
+            t0 = sext32(t0)
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 190
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 68
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 := r_s0
+            t0 += 68
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 := r_s0
+            t0 += 68
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 191
+            if t0 == t1 then
+            t0 := r_s0
+            a0 := t0
+            addr.near @t0, _hstr_5623
+            a1 := t0
+            t0 = 18
+            a2 := t0
+            t0 := r_s1
+            a3 := t0
+            invoke trigger_path_launch
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 200
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 64
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 := r_s0
+            t0 += 64
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 := r_s0
+            t0 += 64
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 = 6
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 32
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 64
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 6
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 201
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 120
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 210
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 12
+            t0 = mem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 := r_s0
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 12
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 16
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 8
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 = mem32[t0]
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 220
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L144
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 220
+            t0 += 8
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L144:
+            if t0 ~= 0 then
+            t0 := r_s0
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 -= 220
+            t0 = sext32(t0)
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 12
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 16
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 8
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 = mem32[t0]
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 230
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L145
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 230
+            t0 += 3
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L145:
             if t0 ~= 0 then
             t0 := r_s2
-            t0 -= 50
+            t0 -= 230
             t0 = sext32(t0)
-            mem64[stack + frame.l11] = t0
-            t0 = mem64[stack + frame.l11]
+            mem64[stack + frame.l12] = t0
+            t0 = mem64[stack + frame.l12]
             t1 = 0
             if t0 == t1 then
             t0 := r_s0
@@ -3129,7 +8494,7 @@ on_pointer:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             else
-            t0 = mem64[stack + frame.l11]
+            t0 = mem64[stack + frame.l12]
             t1 = 1
             if t0 == t1 then
             t0 := r_s0
@@ -3148,7 +8513,7 @@ on_pointer:
             end
             end
             t0 := r_s0
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -3188,7 +8553,52 @@ on_pointer:
             goto .ret
             end
             t0 := r_s2
-            t1 = 60
+            t1 = 235
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 60
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 := r_s0
+            t0 += 60
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 := r_s0
+            t0 += 60
+            mem64[stack + frame.e0] = t0
+            t0 = 50
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            mem64[stack + frame.e0] = t0
+            t0 = 6
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s1
+            t0 += 28
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 += 60
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = 6
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s2
+            t1 = 240
             if t0 == t1 then
             t0 := r_s0
             t0 += 36
@@ -3197,7 +8607,7 @@ on_pointer:
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
             t0 := r_s0
-            t0 += 60
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -3224,6 +8634,83 @@ on_pointer:
             r0 := t0
             goto .ret
             end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 250
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L146
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 250
+            t0 += 1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L146:
+            if t0 ~= 0 then
+            t0 := r_s0
+            a0 := t0
+            addr.near @t0, _hstr_5921
+            a1 := t0
+            t0 = 18
+            a2 := t0
+            t0 := r_s1
+            a3 := t0
+            invoke trigger_path_launch
+            goto .ret
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 250
+            t0 += 2
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+            t0 := r_s0
+            a0 := t0
+            addr.near @t0, _hstr_5935
+            a1 := t0
+            t0 = 18
+            a2 := t0
+            t0 := r_s1
+            a3 := t0
+            invoke trigger_path_launch
+            goto .ret
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 250
+            t0 += 3
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+            t0 := r_s0
+            a0 := t0
+            addr.near @t0, _hstr_5949
+            a1 := t0
+            t0 = 15
+            a2 := t0
+            t0 := r_s1
+            a3 := t0
+            invoke trigger_path_launch
+            goto .ret
+            end
             end
             t0 = 0
             r0 := t0
@@ -3239,14 +8726,14 @@ on_key:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l3: u64, l4: u64, e0: u64, e1: u64, e2: u64), align 16
-            r_s1 := a0
-            r_s3 := a1
-            r_s4 := a2
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, l3: u64, l4: u64, l7: u64, l9: u64, l10: u64, e0: u64), align 16
+            r_s0 := a0
+            r_s1 := a1
+            mem64[stack + frame.l2] = a2
             mem64[stack + frame.l3] = a3
             mem64[stack + frame.l4] = a4
-            r_s0 := a5
-            t0 := r_s0
+            r_s3 := a5
+            t0 := r_s3
             a0 := t0
             invoke clear_action
             t0 = mem64[stack + frame.l4]
@@ -3258,22 +8745,22 @@ on_key:
             r0 := t0
             goto .ret
             end
-            t0 := r_s3
+            t0 := r_s1
             t1 = 41
             if t0 == t1 then
-            t0 := r_s1
+            t0 := r_s0
             t0 += 36
             t0 = mem32[t0]
             t1 = 0
             if t0 ~= t1 then
-            t0 := r_s1
+            t0 := r_s0
             a0 := t0
             t0 = 0
             a1 := t0
-            t0 := r_s0
+            t0 := r_s3
             a2 := t0
             invoke set_popover
-            t0 := r_s0
+            t0 := r_s3
             t0 = mem32[t0]
             r0 := t0
             goto .ret
@@ -3282,7 +8769,7 @@ on_key:
             r0 := t0
             goto .ret
             end
-            t0 := r_s3
+            t0 := r_s1
             t1 = 227
             if t0 == t1 then
                 t0 = 1
@@ -3290,69 +8777,75 @@ on_key:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L48
+                goto .L147
             end
-            t0 := r_s3
+            t0 := r_s1
             t1 = 231
             if t0 == t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L48:
+            .L147:
             if t0 ~= 0 then
-            t0 := r_s1
+            t0 := r_s0
             t0 += 36
             t0 = mem32[t0]
             t1 = 1
             if t0 == t1 then
-            t0 := r_s1
+            t0 := r_s0
             a0 := t0
             t0 = 0
             a1 := t0
-            t0 := r_s0
+            t0 := r_s3
             a2 := t0
             invoke set_popover
             else
-            t0 := r_s1
+            t0 := r_s0
             a0 := t0
             t0 = 1
             a1 := t0
-            t0 := r_s0
+            t0 := r_s3
             a2 := t0
             invoke set_popover
             end
-            t0 := r_s0
+            t0 := r_s3
             t0 = mem32[t0]
             r0 := t0
             goto .ret
             end
-            t0 := r_s1
+            t0 := r_s0
             t0 += 36
             t0 = mem32[t0]
             t1 = 1
             if t0 == t1 then
-            t0 := r_s3
+            t0 := r_s0
+            a0 := t0
+            invoke count_filtered_apps
+            t0 := r0
+            t0 = sext32(t0)
+            r_s4 := t0
+            t0 := r_s1
             t1 = 42
             if t0 == t1 then
-            t0 := r_s1
-            t0 += 56
+            t0 := r_s0
+            t0 += 88
             t0 = mem32[t0]
             t1 = 0
             if t0 >u t1 then
-            t0 := r_s1
-            t0 += 56
+            t0 := r_s0
+            t0 += 88
             mem64[stack + frame.e0] = t0
             t0 = mem32[t0]
             t0 -= 1
             t0:32 := t0:32
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            t0 := r_s1
-            t0 += 88
+            t0 := r_s0
+            t0 += 168
             mem64[stack + frame.e0] = t0
-            t0 := r_s1
-            t0 += 56
+            t0 := r_s0
+            t0 += 88
             t0 = mem32[t0]
             t1 = mem64[stack + frame.e0]
             t0 += t1
@@ -3360,8 +8853,20 @@ on_key:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-            t0 := r_s1
-            t0 += 60
+            t0 := r_s0
+            t0 += 84
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 80
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -3371,105 +8876,230 @@ on_key:
             r0 := t0
             goto .ret
             end
-            t0 := r_s3
+            t0 := r_s1
+            t1 = 79
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L150
+            end
+            t0 := r_s1
+            t1 = 80
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L150:
+            if t0 ~= 0 then
+                goto .L149
+            end
+            t0 := r_s1
+            t1 = 81
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L149:
+            if t0 ~= 0 then
+                goto .L148
+            end
+            t0 := r_s1
+            t1 = 82
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L148:
+            if t0 ~= 0 then
+            t0 := r_s4
+            t1 = 0
+            if t0 >s t1 then
+            t0 = 1
+            mem64[stack + frame.l7] = t0
+            t0 := r_s0
+            t0 += 72
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L151
+            end
+            t0 := r_s1
+            t1 = 81
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L152
+            end
+            t0 := r_s1
+            t1 = 82
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L152:
+            .L151:
+            if t0 ~= 0 then
+            t0 = 3
+            mem64[stack + frame.l7] = t0
+            end
+            t0 := r_s0
+            t0 += 84
+            t0 = smem32[t0]
+            r_s2 := t0
+            t0 := r_s1
+            t1 = 79
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L153
+            end
+            t0 := r_s1
+            t1 = 81
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L153:
+            if t0 ~= 0 then
+            t0 := r_s2
+            t1 = mem64[stack + frame.l7]
+            t0 += t1
+            t0 = sext32(t0)
+            r_s2 := t0
+            t0 := r_s2
+            t1 := r_s4
+            if t0 >=s t1 then
+            t0 := r_s4
+            t0 -= 1
+            t0 = sext32(t0)
+            r_s2 := t0
+            end
+            else
+            t0 := r_s2
+            t1 = mem64[stack + frame.l7]
+            t0 -= t1
+            t0 = sext32(t0)
+            r_s2 := t0
+            t0 := r_s2
+            t1 = 0
+            if t0 <s t1 then
+            t0 = 0
+            r_s2 := t0
+            end
+            end
+            t0 := r_s0
+            t0 += 84
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 72
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            t0 := r_s0
+            t0 += 80
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            a0 := t0
+            t0 = 9
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 := r_s0
+            t0 += 128
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 := r_s1
             t1 = 40
             if t0 == t1 then
-            t0 = 0
-            r_s2 := t0
-            .L49:
-            t0 := r_s2
-            t1 = 6
-            if t0 >=u t1 then
-                goto .L50
-            end
-            t0 := r_s1
-            a0 := t0
-            t0 := r_s2
-            a1 := t0
-            invoke app_matches_search
-            t0 := r0
-            if t0 ~= 0 then
-            t0 := r_s1
-            t0 += 36
-            mem64[stack + frame.e0] = t0
-            t0 = 0
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s1
-            t0 += 60
-            mem64[stack + frame.e0] = t0
-            t0 = 1
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s2
-            t1 = 5
-            if t0 == t1 then
-            t0 := r_s0
-            mem64[stack + frame.e0] = t0
-            t0 = 3
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s0
-            t0 += 16
-            mem64[stack + frame.e0] = t0
-            t0 = 28
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            else
-            t0 := r_s0
-            mem64[stack + frame.e0] = t0
-            t0 = 1
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s0
-            t0 += 16
-            mem64[stack + frame.e0] = t0
-            t0 = 28
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s0
-            t0 += 24
-            mem64[stack + frame.e0] = t0
-            t0 := r_s0
-            t0 += 32
-            mem64[stack + frame.e1] = t0
-            t0 = 0
-            t1 = mem64[stack + frame.e1]
-            t0 += t1
-            mem64[stack + frame.e1] = t0
-            t0 := r_s2
-            a0 := t0
-            invoke app_path_ptr
-            t0 := r0
-            mem64[stack + frame.e2] = t0
-            t0 := r_s2
-            a0 := t0
-            invoke app_path_len
-            t0 := r0
-            a2 := t0
-            a0 = mem64[stack + frame.e1]
-            a1 = mem64[stack + frame.e2]
-            invoke copy_path
-            t0 := r0
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            end
-            t0 := r_s0
-            t0 = mem32[t0]
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s2
-            t0 += 1
-            t0:32 := t0:32
-            r_s2 := t0
-            goto .L49
-            .L50:
-            t0 = 0
-            r0 := t0
-            goto .ret
-            end
             t0 := r_s4
+            t1 = 0
+            if t0 >s t1 then
+            t0 := r_s0
+            t0 += 84
+            t0 = smem32[t0]
+            mem64[stack + frame.l9] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = 0
+            if t0 <s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L154
+            end
+            t0 = mem64[stack + frame.l9]
+            t1 := r_s4
+            if t0 >=s t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L154:
+            if t0 ~= 0 then
+            t0 = 0
+            mem64[stack + frame.l9] = t0
+            end
+            t0 := r_s0
+            a0 := t0
+            t0 = mem64[stack + frame.l9]
+            t0:32 := t0:32
+            a1 := t0
+            invoke nth_filtered_app
+            t0 := r0
+            mem64[stack + frame.l10] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = 0
+            if t0 >=s t1 then
+            t0 := r_s0
+            a0 := t0
+            t0 = mem64[stack + frame.l10]
+            t0:32 := t0:32
+            a1 := t0
+            t0 := r_s3
+            a2 := t0
+            invoke trigger_app_launch
+            goto .ret
+            end
+            end
+            t0 = 0
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l2]
             t1 = 32
             if t0 >=u t1 then
                 t0 = 1
@@ -3477,18 +9107,18 @@ on_key:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L52
+                goto .L156
             end
-            t0 := r_s4
+            t0 = mem64[stack + frame.l2]
             t1 = 127
             if t0 <u t1 then
                 t0 = 1
             else
                 t0 = 0
             end
-            .L52:
+            .L156:
             if t0 == 0 then
-                goto .L51
+                goto .L155
             end
             t0 = mem64[stack + frame.l3]
             t1 = 0
@@ -3497,39 +9127,39 @@ on_key:
             else
                 t0 = 0
             end
-            .L51:
+            .L155:
             if t0 ~= 0 then
-            t0 := r_s1
-            t0 += 56
+            t0 := r_s0
+            t0 += 88
             t0 = mem32[t0]
             t1 = 28
             if t0 <u t1 then
-            t0 := r_s1
-            t0 += 88
+            t0 := r_s0
+            t0 += 168
             mem64[stack + frame.e0] = t0
-            t0 := r_s1
-            t0 += 56
+            t0 := r_s0
+            t0 += 88
             t0 = mem32[t0]
             t1 = mem64[stack + frame.e0]
             t0 += t1
             mem64[stack + frame.e0] = t0
-            t0 := r_s4
+            t0 = mem64[stack + frame.l2]
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-            t0 := r_s1
-            t0 += 56
+            t0 := r_s0
+            t0 += 88
             mem64[stack + frame.e0] = t0
             t0 = mem32[t0]
             t0 += 1
             t0:32 := t0:32
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            t0 := r_s1
-            t0 += 88
+            t0 := r_s0
+            t0 += 168
             mem64[stack + frame.e0] = t0
-            t0 := r_s1
-            t0 += 56
+            t0 := r_s0
+            t0 += 88
             t0 = mem32[t0]
             t1 = mem64[stack + frame.e0]
             t0 += t1
@@ -3537,8 +9167,20 @@ on_key:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-            t0 := r_s1
-            t0 += 60
+            t0 := r_s0
+            t0 += 84
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 80
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 128
             mem64[stack + frame.e0] = t0
             t0 = 1
             t1 = mem64[stack + frame.e0]
@@ -3548,6 +9190,47 @@ on_key:
             end
             t0 = 0
             r0 := t0
+        .ret:
+        end
+        ret
+    end
+
+align 4
+set_rect:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64), align 16
+            r_s0 := a0
+            r_s1 := a1
+            r_s2 := a2
+            r_s3 := a3
+            r_s4 := a4
+            t0 := r_s0
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s0
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
         .ret:
         end
         ret
@@ -3575,7 +9258,7 @@ fill_box:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L53
+                goto .L157
             end
             t0 := r_s0
             t0 += 12
@@ -3586,7 +9269,7 @@ fill_box:
             else
                 t0 = 0
             end
-            .L53:
+            .L157:
             if t0 ~= 0 then
             goto .ret
             end
@@ -3690,7 +9373,7 @@ draw_card:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L54
+                goto .L158
             end
             t0 := r_s0
             t0 += 12
@@ -3701,7 +9384,7 @@ draw_card:
             else
                 t0 = 0
             end
-            .L54:
+            .L158:
             if t0 ~= 0 then
             goto .ret
             end
@@ -3803,7 +9486,7 @@ draw_grad_rect:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L55
+                goto .L159
             end
             t0 := r_s0
             t0 += 12
@@ -3814,7 +9497,7 @@ draw_grad_rect:
             else
                 t0 = 0
             end
-            .L55:
+            .L159:
             if t0 ~= 0 then
             goto .ret
             end
@@ -3895,6 +9578,154 @@ draw_grad_rect:
     end
 
 align 4
+draw_switch:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l4: u64, l5: u64, l6: u8[16], e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
+            r_s2 := a0
+            r_s1 := a1
+            r_s3 := a2
+            r_s0 := a3
+            mem64[stack + frame.l4] = a4
+            mem64[stack + frame.l5] = a5
+            addr_stack @t0, frame.l6
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 := r_s3
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 42
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 22
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l6
+            mem64[stack + frame.e1] = t0
+            t0 = 11
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l5]
+            mem64[stack + frame.e3] = t0
+            movi @t0, 671088640
+            mem64[stack + frame.e4] = t0
+            t0 = 0
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            t0 := r_s1
+            t0 += 2
+            t0 = sext32(t0)
+            r_s4 := t0
+            t0 = mem64[stack + frame.l4]
+            if t0 ~= 0 then
+            t0 := r_s1
+            t0 += 22
+            t0 = sext32(t0)
+            r_s4 := t0
+            end
+            addr_stack @t0, frame.l6
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 := r_s3
+            t0 += 2
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 18
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 18
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l6
+            mem64[stack + frame.e1] = t0
+            t0 = 9
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            movi @t0, 4294967295
+            mem64[stack + frame.e3] = t0
+            movi @t0, 603979776
+            mem64[stack + frame.e4] = t0
+            t0 = 0
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+        .ret:
+        end
+        ret
+    end
+
+align 4
 draw_text:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
@@ -3917,7 +9748,7 @@ draw_text:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L56
+                goto .L160
             end
             t0 := r_s3
             t1 = 0
@@ -3926,7 +9757,7 @@ draw_text:
             else
                 t0 = 0
             end
-            .L56:
+            .L160:
             if t0 ~= 0 then
             goto .ret
             end
@@ -4211,7 +10042,7 @@ draw_icon:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L59
+                goto .L163
             end
             t0 := r_s0
             t0 += 24
@@ -4222,9 +10053,9 @@ draw_icon:
             else
                 t0 = 0
             end
-            .L59:
+            .L163:
             if t0 ~= 0 then
-                goto .L58
+                goto .L162
             end
             t0 := r_s0
             t0 += 32
@@ -4235,9 +10066,9 @@ draw_icon:
             else
                 t0 = 0
             end
-            .L58:
+            .L162:
             if t0 ~= 0 then
-                goto .L57
+                goto .L161
             end
             t0 := r_s0
             t0 += 40
@@ -4248,7 +10079,7 @@ draw_icon:
             else
                 t0 = 0
             end
-            .L57:
+            .L161:
             if t0 ~= 0 then
             goto .ret
             end
@@ -4270,7 +10101,26 @@ draw_icon:
             t0 := r0
             t1 = 0
             if t0 ~= t1 then
+            t0 := r_s0
+            t0 += 16
+            t0 = mem64[t0]
+            a0 := t0
+            t0 := r_s0
+            t0 += 24
+            t0 = mem64[t0]
+            a1 := t0
+            addr.near @t0, _hstr_6964
+            a2 := t0
+            t0 = 24
+            a3 := t0
+            addr_stack @t0, frame.l5
+            a4 := t0
+            invoke _gfx_pack_find
+            t0 := r0
+            t1 = 0
+            if t0 ~= t1 then
             goto .ret
+            end
             end
             addr_stack @t0, frame.l6
             mem64[stack + frame.e0] = t0
@@ -4403,61 +10253,20 @@ draw_icon:
     end
 
 align 4
-set_rect:
-    do
-        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-        let r0 @ abi.ret0, r1 @ abi.ret1
-        let t0 @ abi.t0, t1 @ abi.t1
-        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(e0: u64), align 16
-            r_s0 := a0
-            r_s1 := a1
-            r_s2 := a2
-            r_s3 := a3
-            r_s4 := a4
-            t0 := r_s0
-            mem64[stack + frame.e0] = t0
-            t0 := r_s1
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s0
-            t0 += 4
-            mem64[stack + frame.e0] = t0
-            t0 := r_s2
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s0
-            t0 += 8
-            mem64[stack + frame.e0] = t0
-            t0 := r_s3
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            t0 := r_s0
-            t0 += 12
-            mem64[stack + frame.e0] = t0
-            t0 := r_s4
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-        .ret:
-        end
-        ret
-    end
-
-align 4
 render_launcher_card:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l3: u64, l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l13: u8[16], l14: u8[24], l15: u64, l16: u64, l17: u64, l18: u64, l19: u64, l20: u64, l23: u64, l24: u64, l26: u64, e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
-            mem64[stack + frame.l0] = a0
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l3: u64, l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u64, l15: u8[16], l16: u8[24], l17: u64, l18: u64, l19: u64, l20: u64, l21: u64, l22: u64, l23: u64, l24: u64, l25: u64, l26: u64, l27: u64, l28: u64, l30: u64, l31: u64, l32: u64, l33: u64, l34: u64, l35: u64, l36: u64, l37: u64, l38: u64, l39: u64, l40: u64, l41: u64, l42: u64, l43: u64, l44: u64, l46: u64, l47: u64, e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
+            r_s1 := a0
             r_s2 := a1
-            t0 = mem64[stack + frame.l0]
+            t0 := r_s1
             t0 += 8
             t0 = mem32[t0]
             r_s0 := t0
-            t0 = mem64[stack + frame.l0]
+            t0 := r_s1
             t0 += 12
             t0 = mem32[t0]
             mem64[stack + frame.e0] = t0
@@ -4471,7 +10280,7 @@ render_launcher_card:
                 t0 = 0
             end
             mem64[stack + frame.l3] = t0
-            t0 = mem64[stack + frame.l0]
+            t0 := r_s1
             t0 += 16
             t0 = mem32[t0]
             a0 := t0
@@ -4495,6 +10304,10 @@ render_launcher_card:
             mem64[stack + frame.l10] = t0
             movi @t0, 805306368
             mem64[stack + frame.l11] = t0
+            movi @t0, 4293585642
+            mem64[stack + frame.l12] = t0
+            movi @t0, 503316480
+            mem64[stack + frame.l13] = t0
             movi @t0, 503316480
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l4]
@@ -4503,7 +10316,7 @@ render_launcher_card:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 |= t1
-            mem64[stack + frame.l12] = t0
+            mem64[stack + frame.l14] = t0
             t0 = mem64[stack + frame.l3]
             if t0 ~= 0 then
             movi @t0, 4197198892
@@ -4520,7 +10333,11 @@ render_launcher_card:
             mem64[stack + frame.l10] = t0
             movi @t0, 1426063360
             mem64[stack + frame.l11] = t0
-            movi @t0, 805306368
+            movi @t0, 4282006074
+            mem64[stack + frame.l12] = t0
+            movi @t0, 620756991
+            mem64[stack + frame.l13] = t0
+            movi @t0, 872415232
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l4]
             movi @t1, 16777215
@@ -4528,15 +10345,72 @@ render_launcher_card:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 |= t1
-            mem64[stack + frame.l12] = t0
+            mem64[stack + frame.l14] = t0
             end
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             t0 += 8
             mem64[stack + frame.e0] = t0
             t0 := r_s0
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t0 += 36
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 -= 4
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 12
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 2
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l5]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            addr_stack @t0, frame.l15
             mem64[stack + frame.e0] = t0
             t0 = 8
             a0 := t0
@@ -4552,14 +10426,14 @@ render_launcher_card:
             invoke sc
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = 440
+            t0 = 456
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc1
             t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 = 336
+            t0 = 392
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -4574,7 +10448,7 @@ render_launcher_card:
             t0 := r_s2
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
             mem64[stack + frame.e1] = t0
             t0 = 8
             a0 := t0
@@ -4596,54 +10470,355 @@ render_launcher_card:
             a4 = mem64[stack + frame.e4]
             invoke draw_card
             t0 = 8
-            t0 += 16
-            t0 = sext32(t0)
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc
-            t0 := r0
-            mem64[stack + frame.l15] = t0
-            t0 = 32
             t0 += 14
             t0 = sext32(t0)
+            mem64[stack + frame.l17] = t0
+            t0 = 32
+            t0 += 12
+            t0 = sext32(t0)
+            mem64[stack + frame.l18] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l17]
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
-            mem64[stack + frame.l16] = t0
-            t0 = 440
-            t0 -= 32
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l18]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 60
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l12]
+            mem64[stack + frame.e3] = t0
+            t0 = mem64[stack + frame.l11]
+            mem64[stack + frame.e4] = t0
+            t0 = 0
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            t0 := r_s1
+            t0 += 72
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l17]
+            t0 += 1
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l18]
+            t0 += 1
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 29
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 4
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l4]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            else
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l17]
+            t0 += 30
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l18]
+            t0 += 1
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 29
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 4
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l4]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            t0 = mem64[stack + frame.l8]
+            mem64[stack + frame.l19] = t0
+            t0 = mem64[stack + frame.l8]
+            mem64[stack + frame.l20] = t0
+            t0 := r_s1
+            t0 += 72
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            movi @t0, 4294967295
+            mem64[stack + frame.l19] = t0
+            else
+            movi @t0, 4294967295
+            mem64[stack + frame.l20] = t0
+            end
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l17]
+            t0 += 7
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l18]
+            t0 += 6
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr.near @t0, _hstr_7434
+            a2 := t0
+            t0 = 18
+            a3 := t0
+            t0 = mem64[stack + frame.l19]
+            a4 := t0
+            invoke draw_icon
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l17]
+            t0 += 37
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l18]
+            t0 += 6
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr.near @t0, _hstr_7468
+            a2 := t0
+            t0 = 18
+            a3 := t0
+            t0 = mem64[stack + frame.l20]
+            a4 := t0
+            invoke draw_icon
+            t0 = 8
+            t0 += 84
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.l21] = t0
+            t0 = mem64[stack + frame.l18]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.l22] = t0
+            t0 = 456
+            t0 -= 98
             t0 = sext32(t0)
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc1
             t0 := r0
-            mem64[stack + frame.l17] = t0
-            t0 = 30
+            mem64[stack + frame.l23] = t0
+            t0 = 28
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc1
             t0 := r0
-            mem64[stack + frame.l18] = t0
-            addr_stack @t0, frame.l13
+            mem64[stack + frame.l24] = t0
+            addr_stack @t0, frame.l15
             a0 := t0
-            t0 = mem64[stack + frame.l15]
+            t0 = mem64[stack + frame.l21]
             a1 := t0
-            t0 = mem64[stack + frame.l16]
+            t0 = mem64[stack + frame.l22]
             a2 := t0
-            t0 = mem64[stack + frame.l17]
+            t0 = mem64[stack + frame.l23]
             a3 := t0
-            t0 = mem64[stack + frame.l18]
+            t0 = mem64[stack + frame.l24]
             a4 := t0
             invoke set_rect
             t0 := r_s2
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
             mem64[stack + frame.e1] = t0
             t0 = 5
             a0 := t0
@@ -4664,9 +10839,9 @@ render_launcher_card:
             a3 = mem64[stack + frame.e3]
             a4 = mem64[stack + frame.e4]
             invoke draw_card
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l15]
+            t0 = mem64[stack + frame.l21]
             mem64[stack + frame.e1] = t0
             t0 = 8
             a0 := t0
@@ -4679,9 +10854,9 @@ render_launcher_card:
             t0 += t1
             t0 = sext32(t0)
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l16]
+            t0 = mem64[stack + frame.l22]
             mem64[stack + frame.e2] = t0
-            t0 = 7
+            t0 = 6
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -4713,20 +10888,20 @@ render_launcher_card:
             invoke set_rect
             t0 := r_s2
             a0 := t0
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
             a1 := t0
-            addr.near @t0, _hstr_3354
+            addr.near @t0, _hstr_7553
             a2 := t0
             t0 = 22
             a3 := t0
             t0 = mem64[stack + frame.l9]
             a4 := t0
             invoke draw_icon
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l15]
+            t0 = mem64[stack + frame.l21]
             mem64[stack + frame.e1] = t0
-            t0 = 30
+            t0 = 28
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -4737,11 +10912,11 @@ render_launcher_card:
             t0 += t1
             t0 = sext32(t0)
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l16]
+            t0 = mem64[stack + frame.l22]
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l17]
+            t0 = mem64[stack + frame.l23]
             mem64[stack + frame.e3] = t0
-            t0 = 36
+            t0 = 34
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -4752,37 +10927,37 @@ render_launcher_card:
             t0 -= t1
             t0 = sext32(t0)
             mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.l18]
+            t0 = mem64[stack + frame.l24]
             a4 := t0
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             mem64[stack + frame.e0] = t0
             t0 = 0
             t0:32 := t0:32
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             t0 += 4
             mem64[stack + frame.e0] = t0
             t0 = 13
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             t0 += 16
             mem64[stack + frame.e0] = t0
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            t0 = mem64[stack + frame.l0]
-            t0 += 56
+            t0 := r_s1
+            t0 += 88
             t0 = mem32[t0]
             t1 = 0
             if t0 >u t1 then
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             t0 += 12
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l8]
@@ -4790,24 +10965,24 @@ render_launcher_card:
             mem32[t1] = t0
             t0 := r_s2
             a0 := t0
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
             a1 := t0
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             a2 := t0
-            t0 = mem64[stack + frame.l0]
-            t0 += 88
+            t0 := r_s1
+            t0 += 168
             mem64[stack + frame.e0] = t0
             t0 = 0
             t1 = mem64[stack + frame.e0]
             t0 += t1
             a3 := t0
-            t0 = mem64[stack + frame.l0]
-            t0 += 56
+            t0 := r_s1
+            t0 += 88
             t0 = mem32[t0]
             a4 := t0
             invoke draw_text
             else
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             t0 += 12
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l9]
@@ -4815,77 +10990,123 @@ render_launcher_card:
             mem32[t1] = t0
             t0 := r_s2
             a0 := t0
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
             a1 := t0
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             a2 := t0
-            addr.near @t0, _hstr_3430
+            addr.near @t0, _hstr_7629
             a3 := t0
             t0 = 22
             a4 := t0
             invoke draw_text
             end
+            t0 := r_s1
+            t0 += 72
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
             t0 = 8
             t0 += 16
             t0 = sext32(t0)
-            mem64[stack + frame.l19] = t0
+            mem64[stack + frame.l25] = t0
             t0 = 32
-            t0 += 62
+            t0 += 54
             t0 = sext32(t0)
-            mem64[stack + frame.l20] = t0
+            mem64[stack + frame.l26] = t0
+            t0 := r_s1
+            t0 += 80
+            t0 = mem32[t0]
+            t1 = 9
+            t0 *= t1
+            t0:32 := t0:32
+            mem64[stack + frame.l27] = t0
             t0 = 0
-            r_s3 := t0
+            mem64[stack + frame.l28] = t0
             t0 = 0
-            r_s1 := t0
-            addr_stack @t0, frame.l14
+            r_s4 := t0
+            addr_stack @t0, frame.l16
             mem64[stack + frame.e0] = t0
             t0 = 1
             t0:32 := t0:32
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             t0 += 4
             mem64[stack + frame.e0] = t0
             t0 = 12
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             t0 += 12
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l8]
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            addr_stack @t0, frame.l14
+            addr_stack @t0, frame.l16
             t0 += 16
             mem64[stack + frame.e0] = t0
             t0 = 2
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            .L60:
+            .L164:
+            t0 := r_s4
+            mem64[stack + frame.e0] = t0
             t0 := r_s1
-            t1 = 6
+            t0 += 116
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
             if t0 >=u t1 then
-                goto .L61
+                goto .L165
             end
-            t0 = mem64[stack + frame.l0]
-            a0 := t0
             t0 := r_s1
+            a0 := t0
+            t0 := r_s4
             a1 := t0
-            invoke app_matches_search
+            invoke app_matches_filter
             t0 := r0
             if t0 ~= 0 then
-            t0 := r_s3
+            t0 = mem64[stack + frame.l28]
+            t1 = mem64[stack + frame.l27]
+            if t0 >=u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L166
+            end
+            t0 = mem64[stack + frame.l28]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l27]
+            t0 += 9
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L166:
+            if t0 ~= 0 then
+            t0 = mem64[stack + frame.l28]
+            t1 = mem64[stack + frame.l27]
+            t0 -= t1
+            t0:32 := t0:32
+            mem64[stack + frame.l30] = t0
+            t0 = mem64[stack + frame.l30]
             a0 := t0
             t0 = 3
             a1 := t0
             invoke _gfx_udiv64
             t0 := r0
             t0 = sext32(t0)
-            mem64[stack + frame.l23] = t0
-            t0 := r_s3
+            mem64[stack + frame.l31] = t0
+            t0 = mem64[stack + frame.l30]
             t0 = sext32(t0)
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l23]
+            t0 = mem64[stack + frame.l31]
             t1 = 3
             t0 *= t1
             t0 = sext32(t0)
@@ -4893,36 +11114,36 @@ render_launcher_card:
             t0 = mem64[stack + frame.e0]
             t0 -= t1
             t0 = sext32(t0)
-            mem64[stack + frame.l24] = t0
-            t0 = mem64[stack + frame.l19]
+            mem64[stack + frame.l32] = t0
+            t0 = mem64[stack + frame.l25]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l24]
-            t1 = 136
+            t0 = mem64[stack + frame.l32]
+            t1 = 142
             t0 *= t1
             t0 = sext32(t0)
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
             t0 = sext32(t0)
-            r_s4 := t0
-            t0 = mem64[stack + frame.l20]
+            mem64[stack + frame.l33] = t0
+            t0 = mem64[stack + frame.l26]
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l23]
-            t1 = 124
+            t0 = mem64[stack + frame.l31]
+            t1 = 106
             t0 *= t1
             t0 = sext32(t0)
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 += t1
             t0 = sext32(t0)
-            mem64[stack + frame.l26] = t0
-            t0 = mem64[stack + frame.l0]
+            mem64[stack + frame.l34] = t0
+            t0 := r_s1
             t0 += 40
             t0 = smem32[t0]
             mem64[stack + frame.e0] = t0
-            t0 = 10
+            t0 = 100
             mem64[stack + frame.e1] = t0
-            t0 := r_s1
+            t0 := r_s4
             t0 = sext32(t0)
             t1 := t0
             t0 = mem64[stack + frame.e1]
@@ -4931,30 +11152,54 @@ render_launcher_card:
             t1 := t0
             t0 = mem64[stack + frame.e0]
             if t0 == t1 then
-            addr_stack @t0, frame.l13
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L167
+            end
+            t0 := r_s1
+            t0 += 84
+            t0 = smem32[t0]
             mem64[stack + frame.e0] = t0
-            t0 := r_s4
+            t0 = mem64[stack + frame.l28]
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L167:
+            mem64[stack + frame.l35] = t0
+            t0 = mem64[stack + frame.l35]
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l33]
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l26]
+            t0 = mem64[stack + frame.l34]
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = 128
+            t0 = 136
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc1
             t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 = 114
+            t0 = 98
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -4969,7 +11214,7 @@ render_launcher_card:
             t0 := r_s2
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
             mem64[stack + frame.e1] = t0
             t0 = 8
             a0 := t0
@@ -4978,17 +11223,30 @@ render_launcher_card:
             invoke sc1
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l12]
-            a3 := t0
+            t0 = mem64[stack + frame.l14]
+            mem64[stack + frame.e3] = t0
+            movi @t0, 1140850688
+            mem64[stack + frame.e4] = t0
+            t0 = mem64[stack + frame.l4]
+            movi @t1, 16777215
+            t0 &= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e4]
+            t0 |= t1
+            mem64[stack + frame.e4] = t0
+            t0 = 0
+            a5 := t0
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
             a2 = mem64[stack + frame.e2]
-            invoke fill_box
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
             end
-            addr_stack @t0, frame.l13
+            addr_stack @t0, frame.l15
             mem64[stack + frame.e0] = t0
-            t0 := r_s4
-            t0 += 40
+            t0 = mem64[stack + frame.l33]
+            t0 += 46
             t0 = sext32(t0)
             a0 := t0
             t0 := r_s0
@@ -4996,8 +11254,8 @@ render_launcher_card:
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l26]
-            t0 += 14
+            t0 = mem64[stack + frame.l34]
+            t0 += 10
             t0 = sext32(t0)
             a0 := t0
             t0 := r_s0
@@ -5005,14 +11263,14 @@ render_launcher_card:
             invoke sc
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = 48
+            t0 = 44
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc1
             t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 = 48
+            t0 = 44
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -5025,37 +11283,50 @@ render_launcher_card:
             a3 = mem64[stack + frame.e3]
             invoke set_rect
             t0 := r_s2
-            mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l13
-            mem64[stack + frame.e1] = t0
-            t0 := r_s1
             a0 := t0
-            invoke app_icon_ptr
-            t0 := r0
-            mem64[stack + frame.e2] = t0
+            addr_stack @t0, frame.l15
+            a1 := t0
             t0 := r_s1
-            a0 := t0
-            invoke app_icon_len
-            t0 := r0
-            mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.l8]
-            a4 := t0
-            a0 = mem64[stack + frame.e0]
-            a1 = mem64[stack + frame.e1]
-            a2 = mem64[stack + frame.e2]
-            a3 = mem64[stack + frame.e3]
-            invoke draw_icon
-            addr_stack @t0, frame.l13
+            t0 += 200
             mem64[stack + frame.e0] = t0
             t0 := r_s4
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 116
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a2 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 6
+            t0 = mem16[t0]
+            a3 := t0
+            t0 = mem64[stack + frame.l8]
+            a4 := t0
+            invoke draw_icon
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l33]
+            t0 += 4
+            t0 = sext32(t0)
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l26]
-            t0 += 74
+            t0 = mem64[stack + frame.l34]
+            t0 += 62
             t0 = sext32(t0)
             a0 := t0
             t0 := r_s0
@@ -5083,19 +11354,487 @@ render_launcher_card:
             a3 = mem64[stack + frame.e3]
             invoke set_rect
             t0 := r_s2
-            mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l13
-            mem64[stack + frame.e1] = t0
-            addr_stack @t0, frame.l14
-            mem64[stack + frame.e2] = t0
-            t0 := r_s1
             a0 := t0
-            invoke app_name_ptr
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr_stack @t0, frame.l16
+            a2 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = mem16[t0]
+            a4 := t0
+            invoke draw_text
+            end
+            t0 = mem64[stack + frame.l28]
+            t0 += 1
+            t0:32 := t0:32
+            mem64[stack + frame.l28] = t0
+            end
+            t0 := r_s4
+            t0 += 1
+            t0:32 := t0:32
+            r_s4 := t0
+            goto .L164
+            .L165:
+            t0 = mem64[stack + frame.l28]
+            t1 = 9
+            if t0 >u t1 then
+            t0 = mem64[stack + frame.l28]
+            t0 += 8
+            t0:32 := t0:32
+            a0 := t0
+            t0 = 9
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t0:32 := t0:32
+            mem64[stack + frame.l36] = t0
+            t0 = mem64[stack + frame.l36]
+            t1 = 3
+            if t0 >u t1 then
+            t0 = 3
+            mem64[stack + frame.l36] = t0
+            end
+            t0 = 8
+            mem64[stack + frame.e0] = t0
+            t0 = 456
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l36]
+            t0 = sext32(t0)
+            t1 = 20
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 -= t1
+            t0 = sext32(t0)
+            t0 >>>= 1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l37] = t0
+            t0 = 0
+            mem64[stack + frame.l38] = t0
+            .L168:
+            t0 = mem64[stack + frame.l38]
+            t1 = mem64[stack + frame.l36]
+            if t0 >=u t1 then
+                goto .L169
+            end
+            t0 = mem64[stack + frame.l13]
+            mem64[stack + frame.l39] = t0
+            t0 = mem64[stack + frame.l38]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 80
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+            t0 = mem64[stack + frame.l4]
+            mem64[stack + frame.l39] = t0
+            end
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l37]
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l38]
+            t0 = sext32(t0)
+            t1 = 20
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = sext32(t0)
+            t0 += 4
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 375
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 8
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
             t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 := r_s1
+            t0 = 8
             a0 := t0
-            invoke app_name_len
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 4
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l39]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            t0 = mem64[stack + frame.l38]
+            t0 += 1
+            t0:32 := t0:32
+            mem64[stack + frame.l38] = t0
+            goto .L168
+            .L169:
+            end
+            else
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t0 += 132
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 52
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 1
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 392
+            t0 -= 64
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            t0 = 0
+            a2 := t0
+            t0 = mem64[stack + frame.l13]
+            a3 := t0
+            invoke fill_box
+            t0 = 0
+            mem64[stack + frame.l40] = t0
+            .L170:
+            t0 = mem64[stack + frame.l40]
+            t1 = 6
+            if t0 >=u t1 then
+                goto .L171
+            end
+            t0 = 32
+            t0 += 54
+            t0 = sext32(t0)
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l40]
+            t0 = sext32(t0)
+            t1 = 34
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l41] = t0
+            t0 := r_s1
+            t0 += 76
+            t0 = mem32[t0]
+            t1 = mem64[stack + frame.l40]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l42] = t0
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 20
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l40]
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l43] = t0
+            t0 = mem64[stack + frame.l42]
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l41]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 112
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 30
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l4]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            else
+            t0 = mem64[stack + frame.l43]
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l41]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 112
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 30
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l14]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            end
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 = mem64[stack + frame.l42]
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            movi @t0, 4294967295
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l8]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t0 += 24
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l41]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 96
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 30
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l40]
+            a0 := t0
+            invoke cat_label_ptr
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = mem64[stack + frame.l40]
+            a0 := t0
+            invoke cat_label_len
             t0 := r0
             a4 := t0
             a0 = mem64[stack + frame.e0]
@@ -5103,17 +11842,4294 @@ render_launcher_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke draw_text
+            t0 = mem64[stack + frame.l40]
+            t0 += 1
+            t0:32 := t0:32
+            mem64[stack + frame.l40] = t0
+            goto .L170
+            .L171:
+            t0 = 0
+            mem64[stack + frame.l44] = t0
+            t0 = 0
+            r_s3 := t0
+            .L172:
+            t0 := r_s3
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 116
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L174
+            end
+            t0 = mem64[stack + frame.l44]
+            t1 = 7
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L174:
+            if t0 == 0 then
+                goto .L173
+            end
+            t0 := r_s1
+            a0 := t0
+            t0 := r_s3
+            a1 := t0
+            invoke app_matches_filter
+            t0 := r0
+            if t0 ~= 0 then
+            t0 = 32
+            t0 += 54
+            t0 = sext32(t0)
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l44]
+            t0 = sext32(t0)
+            t1 = 44
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l46] = t0
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 100
+            mem64[stack + frame.e1] = t0
+            t0 := r_s3
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L175
+            end
+            t0 := r_s1
+            t0 += 84
+            t0 = smem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l44]
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L175:
+            mem64[stack + frame.l47] = t0
+            t0 = mem64[stack + frame.l47]
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t0 += 140
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l46]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 456
+            t0 -= 154
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 40
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l14]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t0 += 148
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l46]
+            t0 += 6
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 116
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a2 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 6
+            t0 = mem16[t0]
+            a3 := t0
+            t0 = mem64[stack + frame.l8]
+            a4 := t0
+            invoke draw_icon
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 13
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l8]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t0 += 186
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l46]
+            t0 += 2
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 240
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 20
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr_stack @t0, frame.l16
+            a2 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = mem16[t0]
+            a4 := t0
+            invoke draw_text
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 11
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 8
+            t0 += 186
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l46]
+            t0 += 20
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 240
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr_stack @t0, frame.l16
+            a2 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 44
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 := r_s1
+            t0 += 200
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t1 = 156
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 2
+            t0 = mem16[t0]
+            a4 := t0
+            invoke draw_text
+            t0 = mem64[stack + frame.l44]
+            t0 += 1
+            t0:32 := t0:32
+            mem64[stack + frame.l44] = t0
+            end
             t0 := r_s3
             t0 += 1
             t0:32 := t0:32
             r_s3 := t0
+            goto .L172
+            .L173:
             end
+        .ret:
+        end
+        ret
+    end
+
+align 4
+render_calendar_card:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u8[16], l15: u8[24], l16: u8[24], l17: u64, l18: u64, l19: u64, l20: u64, l21: u64, l22: u64, l23: u64, l24: u64, l25: u64, l27: u64, l28: u64, l29: u64, l30: u64, l31: u64, l32: u64, l33: u64, l34: u64, l35: u64, l36: u8[24], l37: u64, e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
+            r_s1 := a0
+            r_s3 := a1
+            t0 := r_s1
+            t0 += 8
+            t0 = mem32[t0]
+            r_s0 := t0
+            t0 := r_s1
+            a0 := t0
+            invoke cal_card_x
+            t0 := r0
+            r_s4 := t0
+            t0 := r_s1
+            t0 += 12
+            t0 = mem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l4] = t0
+            t0 := r_s1
+            t0 += 16
+            t0 = mem32[t0]
+            a0 := t0
+            t0 = 2
+            t0:32 := t0:32
+            a1 := t0
+            invoke _gfx_accent_shade
+            t0 := r0
+            mem64[stack + frame.l5] = t0
+            movi @t0, 4210554871
+            mem64[stack + frame.l6] = t0
+            movi @t0, 939524096
+            mem64[stack + frame.l7] = t0
+            movi @t0, 3103784959
+            mem64[stack + frame.l8] = t0
+            movi @t0, 4281218102
+            mem64[stack + frame.l9] = t0
+            movi @t0, 4286480519
+            mem64[stack + frame.l10] = t0
+            movi @t0, 4293585642
+            mem64[stack + frame.l11] = t0
+            movi @t0, 536870912
+            mem64[stack + frame.l12] = t0
+            movi @t0, 503316480
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l5]
+            movi @t1, 16777215
+            t0 &= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 |= t1
+            mem64[stack + frame.l13] = t0
+            t0 = mem64[stack + frame.l4]
+            if t0 ~= 0 then
+            movi @t0, 4197198892
+            mem64[stack + frame.l6] = t0
+            movi @t0, 1879048192
+            mem64[stack + frame.l7] = t0
+            movi @t0, 553648127
+            mem64[stack + frame.l8] = t0
+            movi @t0, 4294111986
+            mem64[stack + frame.l9] = t0
+            movi @t0, 4288585374
+            mem64[stack + frame.l10] = t0
+            movi @t0, 4282006074
+            mem64[stack + frame.l11] = t0
+            movi @t0, 620756991
+            mem64[stack + frame.l12] = t0
+            movi @t0, 805306368
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l5]
+            movi @t1, 16777215
+            t0 &= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 |= t1
+            mem64[stack + frame.l13] = t0
+            end
+            addr_stack @t0, frame.l15
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            mem64[stack + frame.e1] = t0
+            t0 = 300
+            t0 >>>= 1
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = sext32(t0)
+            t0 -= 6
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 -= 4
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 12
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e1] = t0
+            t0 = 2
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l6]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 316
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e1] = t0
+            t0 = 8
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l6]
+            mem64[stack + frame.e3] = t0
+            t0 = mem64[stack + frame.l7]
+            mem64[stack + frame.e4] = t0
+            t0 = mem64[stack + frame.l8]
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            t1 = 140
+            if t0 == t1 then
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l13]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 20
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 19
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr.near @t0, _hstr_8747
+            a2 := t0
+            t0 = 20
+            a3 := t0
+            t0 = mem64[stack + frame.l9]
+            a4 := t0
+            invoke draw_icon
+            t0 := r_s1
+            t0 += 96
+            t0 = mem32[t0]
+            a0 := t0
+            invoke month_name_ptr
+            t0 := r0
+            mem64[stack + frame.l17] = t0
+            t0 := r_s1
+            t0 += 96
+            t0 = mem32[t0]
+            a0 := t0
+            invoke month_name_len
+            t0 := r0
+            mem64[stack + frame.l18] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            t0 = 24
+            a1 := t0
+            t0 = mem64[stack + frame.l17]
+            a2 := t0
+            t0 = mem64[stack + frame.l18]
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            mem64[stack + frame.l19] = t0
+            t0 = mem64[stack + frame.l19]
+            t1 = 22
+            if t0 <u t1 then
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l19]
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 32
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 = mem64[stack + frame.l19]
+            t0 += 1
+            t0:32 := t0:32
+            mem64[stack + frame.l19] = t0
+            end
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            t0 = mem64[stack + frame.l19]
+            a1 := t0
+            t0 = 23
+            a2 := t0
+            t0 := r_s1
+            t0 += 92
+            t0 = mem32[t0]
+            a3 := t0
+            invoke format_u32_buf
+            t0 := r0
+            mem64[stack + frame.l19] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l19]
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 13
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 42
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 152
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr_stack @t0, frame.l15
+            a2 := t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 = mem64[stack + frame.l19]
+            a4 := t0
+            invoke draw_text
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            t1 = 141
+            if t0 == t1 then
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 196
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l13]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 202
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 19
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr.near @t0, _hstr_8941
+            a2 := t0
+            t0 = 16
+            a3 := t0
+            t0 = mem64[stack + frame.l9]
+            a4 := t0
+            invoke draw_icon
+            t0 = mem64[stack + frame.l11]
+            mem64[stack + frame.l20] = t0
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            t1 = 142
+            if t0 == t1 then
+            t0 = mem64[stack + frame.l13]
+            mem64[stack + frame.l20] = t0
+            end
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 230
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 15
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 56
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 24
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l20]
+            mem64[stack + frame.e3] = t0
+            movi @t0, 536870912
+            mem64[stack + frame.e4] = t0
+            t0 = 0
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 11
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr_stack @t0, frame.l15
+            a2 := t0
+            addr.near @t0, _hstr_9022
+            a3 := t0
+            t0 = 5
+            a4 := t0
+            invoke draw_text
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 11
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr.near @t0, _hstr_9047
+            mem64[stack + frame.l21] = t0
+            t0 = 0
+            mem64[stack + frame.l22] = t0
+            .L176:
+            t0 = mem64[stack + frame.l22]
+            t1 = 7
+            if t0 >=s t1 then
+                goto .L177
+            end
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 18
+            t0 = sext32(t0)
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l22]
+            t1 = 38
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 48
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 36
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 18
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr_stack @t0, frame.l15
+            a2 := t0
+            t0 = mem64[stack + frame.l21]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l22]
+            t1 = 2
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 = 2
+            a4 := t0
+            invoke draw_text
+            t0 = mem64[stack + frame.l22]
+            t0 += 1
+            t0 = sext32(t0)
+            mem64[stack + frame.l22] = t0
+            goto .L176
+            .L177:
+            t0 := r_s1
+            t0 += 92
+            t0 = mem32[t0]
+            a0 := t0
+            t0 := r_s1
+            t0 += 96
+            t0 = mem32[t0]
+            a1 := t0
+            t0 = 1
+            a2 := t0
+            invoke day_of_week
+            t0 := r0
+            mem64[stack + frame.l23] = t0
+            t0 := r_s1
+            t0 += 92
+            t0 = mem32[t0]
+            a0 := t0
+            t0 := r_s1
+            t0 += 96
+            t0 = mem32[t0]
+            a1 := t0
+            invoke days_in_month
+            t0 := r0
+            mem64[stack + frame.l24] = t0
+            t0 = 1
+            r_s2 := t0
+            .L178:
+            t0 := r_s2
+            t1 = mem64[stack + frame.l24]
+            if t0 >u t1 then
+                goto .L179
+            end
+            t0 = mem64[stack + frame.l23]
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 -= 1
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0:32 := t0:32
+            mem64[stack + frame.l27] = t0
+            t0 = mem64[stack + frame.l27]
+            a0 := t0
+            t0 = 7
+            a1 := t0
+            invoke _gfx_udiv64
+            t0 := r0
+            t0 = sext32(t0)
+            mem64[stack + frame.l28] = t0
+            t0 = mem64[stack + frame.l27]
+            t0 = sext32(t0)
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l28]
+            t1 = 7
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 -= t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l29] = t0
+            t0 := r_s4
+            t0 += 18
+            t0 = sext32(t0)
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l29]
+            t1 = 38
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l30] = t0
+            t0 = 32
+            t0 += 70
+            t0 = sext32(t0)
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l28]
+            t1 = 30
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l31] = t0
+            t0 := r_s1
+            t0 += 92
+            t0 = mem32[t0]
+            t1 = 2026
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L181
+            end
+            t0 := r_s1
+            t0 += 96
+            t0 = mem32[t0]
+            t1 = 12
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L181:
+            if t0 == 0 then
+                goto .L180
+            end
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 100
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L180:
+            mem64[stack + frame.l32] = t0
+            t0 := r_s2
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 += 104
+            t0 = mem32[t0]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l33] = t0
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 150
+            mem64[stack + frame.e1] = t0
+            t0 := r_s2
+            t0 -= 1
+            t0:32 := t0:32
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l34] = t0
+            t0 = mem64[stack + frame.l32]
+            if t0 ~= 0 then
+                goto .L182
+            end
+            t0 = mem64[stack + frame.l33]
+            .L182:
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l30]
+            t0 += 4
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l31]
+            t0 += 1
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e1] = t0
+            t0 = 13
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l5]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            addr_stack @t0, frame.l15
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            movi @t0, 4294967295
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 3
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            t0 = mem64[stack + frame.l34]
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l30]
+            t0 += 4
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l31]
+            t0 += 1
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e1] = t0
+            t0 = 13
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l13]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l15
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            addr_stack @t0, frame.l25
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            t0 = 0
+            a1 := t0
+            t0 = 3
+            a2 := t0
+            t0 := r_s2
+            a3 := t0
+            invoke format_u32_buf
+            t0 := r0
+            mem64[stack + frame.l35] = t0
+            addr_stack @t0, frame.l25
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l35]
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l30]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l31]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 36
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr_stack @t0, frame.l15
+            a2 := t0
+            addr_stack @t0, frame.l25
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 = mem64[stack + frame.l35]
+            a4 := t0
+            invoke draw_text
+            t0 := r_s2
+            t0 += 1
+            t0:32 := t0:32
+            r_s2 := t0
+            goto .L178
+            .L179:
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 264
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 1
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            t0 = 0
+            a2 := t0
+            t0 = mem64[stack + frame.l12]
+            a3 := t0
+            invoke fill_box
+            addr_stack @t0, frame.l36
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            t0 = 20
+            a1 := t0
+            addr.near @t0, _hstr_9426
+            a2 := t0
+            t0 = 7
+            a3 := t0
+            invoke copy_bytes
+            t0 := r0
+            mem64[stack + frame.l37] = t0
+            addr_stack @t0, frame.l36
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a0 := t0
+            t0 = mem64[stack + frame.l37]
+            a1 := t0
+            t0 = 18
+            a2 := t0
+            t0 := r_s1
+            t0 += 48
+            t0 = mem32[t0]
+            a3 := t0
+            invoke format_u32_buf
+            t0 := r0
+            mem64[stack + frame.l37] = t0
+            addr_stack @t0, frame.l36
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l37]
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 109
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            t0 = mem64[stack + frame.l37]
+            t0 += 1
+            t0:32 := t0:32
+            mem64[stack + frame.l37] = t0
+            addr_stack @t0, frame.l36
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l37]
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem8[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 16
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 274
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 110
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr_stack @t0, frame.l15
+            a2 := t0
+            addr_stack @t0, frame.l36
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 = mem64[stack + frame.l37]
+            a4 := t0
+            invoke draw_text
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            t1 = 143
+            if t0 == t1 then
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 140
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 274
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 146
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l13]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l5]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 140
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 274
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 146
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 28
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr_stack @t0, frame.l15
+            a2 := t0
+            addr.near @t0, _hstr_9603
+            a3 := t0
+            t0 = 18
+            a4 := t0
+            invoke draw_text
+        .ret:
+        end
+        ret
+    end
+
+align 4
+render_network_card:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l12: u64, l13: u64, l14: u64, l15: u64, l16: u8[16], l17: u8[24], l18: u64, l19: u64, e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
+            r_s3 := a0
+            r_s1 := a1
+            t0 := r_s3
+            t0 += 8
+            t0 = mem32[t0]
+            r_s0 := t0
+            t0 := r_s3
+            a0 := t0
+            invoke net_card_x
+            t0 := r0
+            r_s2 := t0
+            t0 := r_s3
+            t0 += 12
+            t0 = mem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l4] = t0
+            t0 := r_s3
+            t0 += 16
+            t0 = mem32[t0]
+            a0 := t0
+            t0 = 2
+            t0:32 := t0:32
+            a1 := t0
+            invoke _gfx_accent_shade
+            t0 := r0
+            mem64[stack + frame.l5] = t0
+            t0 = 6
+            t0:32 := t0:32
+            a0 := t0
+            t0 = 2
+            t0:32 := t0:32
+            a1 := t0
+            invoke _gfx_accent_shade
+            t0 := r0
+            mem64[stack + frame.l6] = t0
+            movi @t0, 4210554871
+            mem64[stack + frame.l7] = t0
+            movi @t0, 939524096
+            mem64[stack + frame.l8] = t0
+            movi @t0, 3103784959
+            mem64[stack + frame.l9] = t0
+            movi @t0, 4281218102
+            mem64[stack + frame.l10] = t0
+            movi @t0, 4286480519
+            r_s4 := t0
+            movi @t0, 4292138196
+            mem64[stack + frame.l12] = t0
+            movi @t0, 4293980400
+            mem64[stack + frame.l13] = t0
+            movi @t0, 536870912
+            mem64[stack + frame.l14] = t0
+            movi @t0, 503316480
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l5]
+            movi @t1, 16777215
+            t0 &= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 |= t1
+            mem64[stack + frame.l15] = t0
+            t0 = mem64[stack + frame.l4]
+            if t0 ~= 0 then
+            movi @t0, 4197198892
+            mem64[stack + frame.l7] = t0
+            movi @t0, 1879048192
+            mem64[stack + frame.l8] = t0
+            movi @t0, 553648127
+            mem64[stack + frame.l9] = t0
+            movi @t0, 4294111986
+            mem64[stack + frame.l10] = t0
+            movi @t0, 4288585374
+            r_s4 := t0
+            movi @t0, 4283256141
+            mem64[stack + frame.l12] = t0
+            movi @t0, 4280492835
+            mem64[stack + frame.l13] = t0
+            movi @t0, 620756991
+            mem64[stack + frame.l14] = t0
+            movi @t0, 805306368
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l5]
+            movi @t1, 16777215
+            t0 &= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 |= t1
+            mem64[stack + frame.l15] = t0
+            end
+            addr_stack @t0, frame.l17
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 272
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 180
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e1] = t0
+            t0 = 8
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l7]
+            mem64[stack + frame.e3] = t0
+            t0 = mem64[stack + frame.l8]
+            mem64[stack + frame.e4] = t0
+            t0 = mem64[stack + frame.l9]
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            t0 = mem64[stack + frame.l6]
+            mem64[stack + frame.l18] = t0
+            t0 := r_s3
+            t0 += 68
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 := r_s4
+            mem64[stack + frame.l18] = t0
+            end
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 16
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 26
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 10
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 10
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l18]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            addr_stack @t0, frame.l17
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l17
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 13
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l17
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l17
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 32
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 160
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 34
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            a0 := t0
+            addr_stack @t0, frame.l16
+            a1 := t0
+            addr_stack @t0, frame.l17
+            a2 := t0
+            addr.near @t0, _hstr_9862
+            a3 := t0
+            t0 = 14
+            a4 := t0
+            invoke draw_text
+            t0 = mem64[stack + frame.l12]
+            mem64[stack + frame.l19] = t0
+            t0 := r_s3
+            t0 += 68
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            t0 = mem64[stack + frame.l5]
+            mem64[stack + frame.l19] = t0
+            end
+            t0 := r_s1
+            t0 = mem64[t0]
+            a0 := t0
+            t0 := r_s2
+            t0 += 272
+            t0 = sext32(t0)
+            t0 -= 58
+            t0 = sext32(t0)
+            a1 := t0
+            t0 = 32
+            t0 += 20
+            t0 = sext32(t0)
+            a2 := t0
+            t0 := r_s0
+            a3 := t0
+            t0 := r_s3
+            t0 += 68
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            a4 := t0
+            t0 = mem64[stack + frame.l19]
+            a5 := t0
+            invoke draw_switch
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 54
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 272
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 70
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e1] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l13]
+            mem64[stack + frame.e3] = t0
+            movi @t0, 436207616
+            mem64[stack + frame.e4] = t0
+            t0 = 0
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            addr_stack @t0, frame.l17
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l17
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l17
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 24
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 60
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 224
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 20
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 += 68
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            t0 := r_s1
+            a0 := t0
+            addr_stack @t0, frame.l16
+            a1 := t0
+            addr_stack @t0, frame.l17
+            a2 := t0
+            addr.near @t0, _hstr_9989
+            a3 := t0
+            t0 = 34
+            a4 := t0
+            invoke draw_text
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 24
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 80
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 224
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 20
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            a0 := t0
+            addr_stack @t0, frame.l16
+            a1 := t0
+            addr_stack @t0, frame.l17
+            a2 := t0
+            addr.near @t0, _hstr_10024
+            a3 := t0
+            t0 = 15
+            a4 := t0
+            invoke draw_text
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 24
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 100
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 224
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 20
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            a0 := t0
+            addr_stack @t0, frame.l16
+            a1 := t0
+            addr_stack @t0, frame.l17
+            a2 := t0
+            addr.near @t0, _hstr_10059
+            a3 := t0
+            t0 = 17
+            a4 := t0
+            invoke draw_text
+            else
+            t0 := r_s1
+            a0 := t0
+            addr_stack @t0, frame.l16
+            a1 := t0
+            addr_stack @t0, frame.l17
+            a2 := t0
+            addr.near @t0, _hstr_10070
+            a3 := t0
+            t0 = 32
+            a4 := t0
+            invoke draw_text
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 24
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 84
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 224
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 20
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            a0 := t0
+            addr_stack @t0, frame.l16
+            a1 := t0
+            addr_stack @t0, frame.l17
+            a2 := t0
+            addr.near @t0, _hstr_10105
+            a3 := t0
+            t0 = 23
+            a4 := t0
+            invoke draw_text
+            end
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 132
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 272
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 1
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            t0 = mem64[t0]
+            a0 := t0
+            addr_stack @t0, frame.l16
+            a1 := t0
+            t0 = 0
+            a2 := t0
+            t0 = mem64[stack + frame.l14]
+            a3 := t0
+            invoke fill_box
+            t0 := r_s3
+            t0 += 40
+            t0 = smem32[t0]
+            t1 = 191
+            if t0 == t1 then
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 138
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 272
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 30
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l15]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 22
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 145
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            a0 := t0
+            addr_stack @t0, frame.l16
+            a1 := t0
+            addr.near @t0, _hstr_10220
+            a2 := t0
+            t0 = 27
+            a3 := t0
+            t0 := r_s4
+            a4 := t0
+            invoke draw_icon
+            addr_stack @t0, frame.l17
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l17
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 13
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l17
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 := r_s2
+            t0 += 44
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 138
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 200
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 30
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            a0 := t0
+            addr_stack @t0, frame.l16
+            a1 := t0
+            addr_stack @t0, frame.l17
+            a2 := t0
+            addr.near @t0, _hstr_10271
+            a3 := t0
+            t0 = 19
+            a4 := t0
+            invoke draw_text
+        .ret:
+        end
+        ret
+    end
+
+align 4
+render_notif_card:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u64, l15: u8[16], l16: u8[24], l17: u64, l18: u64, l20: u64, e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
+            r_s2 := a0
+            r_s3 := a1
+            t0 := r_s2
+            t0 += 8
+            t0 = mem32[t0]
+            r_s0 := t0
+            t0 := r_s2
+            a0 := t0
+            invoke notif_card_x
+            t0 := r0
+            r_s4 := t0
+            t0 := r_s2
+            t0 += 12
+            t0 = mem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l4] = t0
+            t0 := r_s2
+            t0 += 16
+            t0 = mem32[t0]
+            a0 := t0
+            t0 = 2
+            t0:32 := t0:32
+            a1 := t0
+            invoke _gfx_accent_shade
+            t0 := r0
+            mem64[stack + frame.l5] = t0
+            movi @t0, 4210554871
+            mem64[stack + frame.l6] = t0
+            movi @t0, 939524096
+            mem64[stack + frame.l7] = t0
+            movi @t0, 3103784959
+            mem64[stack + frame.l8] = t0
+            movi @t0, 4281218102
+            mem64[stack + frame.l9] = t0
+            movi @t0, 4286480519
+            mem64[stack + frame.l10] = t0
+            movi @t0, 4292138196
+            mem64[stack + frame.l11] = t0
+            movi @t0, 4294967295
+            mem64[stack + frame.l12] = t0
+            movi @t0, 536870912
+            mem64[stack + frame.l13] = t0
+            movi @t0, 503316480
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l5]
+            movi @t1, 16777215
+            t0 &= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 |= t1
+            mem64[stack + frame.l14] = t0
+            t0 = mem64[stack + frame.l4]
+            if t0 ~= 0 then
+            movi @t0, 4197198892
+            mem64[stack + frame.l6] = t0
+            movi @t0, 1879048192
+            mem64[stack + frame.l7] = t0
+            movi @t0, 553648127
+            mem64[stack + frame.l8] = t0
+            movi @t0, 4294111986
+            mem64[stack + frame.l9] = t0
+            movi @t0, 4288585374
+            mem64[stack + frame.l10] = t0
+            movi @t0, 4283256141
+            mem64[stack + frame.l11] = t0
+            movi @t0, 4280492835
+            mem64[stack + frame.l12] = t0
+            movi @t0, 620756991
+            mem64[stack + frame.l13] = t0
+            movi @t0, 805306368
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l5]
+            movi @t1, 16777215
+            t0 &= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 |= t1
+            mem64[stack + frame.l14] = t0
+            end
+            addr_stack @t0, frame.l16
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 270
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 8
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l6]
+            mem64[stack + frame.e3] = t0
+            t0 = mem64[stack + frame.l7]
+            mem64[stack + frame.e4] = t0
+            t0 = mem64[stack + frame.l8]
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 13
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 16
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 180
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 34
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr_stack @t0, frame.l16
+            a2 := t0
+            addr.near @t0, _hstr_10469
+            a3 := t0
+            t0 = 14
+            a4 := t0
+            invoke draw_text
+            t0 = mem64[stack + frame.l11]
+            mem64[stack + frame.l17] = t0
+            t0 := r_s2
+            t0 += 64
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 = mem64[stack + frame.l5]
+            mem64[stack + frame.l17] = t0
+            end
+            t0 := r_s3
+            t0 = mem64[t0]
+            a0 := t0
+            t0 := r_s4
+            t0 += 300
+            t0 = sext32(t0)
+            t0 -= 58
+            t0 = sext32(t0)
+            a1 := t0
+            t0 = 32
+            t0 += 20
+            t0 = sext32(t0)
+            a2 := t0
+            t0 := r_s0
+            a3 := t0
+            t0 := r_s2
+            t0 += 64
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            a4 := t0
+            t0 = mem64[stack + frame.l17]
+            a5 := t0
+            invoke draw_switch
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 52
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 1
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            t0 = 0
+            a2 := t0
+            t0 = mem64[stack + frame.l13]
+            a3 := t0
+            invoke fill_box
+            t0 := r_s2
+            t0 += 120
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            mem64[stack + frame.e1] = t0
+            t0 = 300
+            t0 >>>= 1
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 += t1
+            t0 = sext32(t0)
+            t0 -= 16
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 104
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 32
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 32
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr.near @t0, _hstr_10578
+            a2 := t0
+            t0 = 21
+            a3 := t0
+            t0 = mem64[stack + frame.l10]
+            a4 := t0
+            invoke draw_icon
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 13
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 16
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 144
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 32
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 24
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr_stack @t0, frame.l16
+            a2 := t0
+            addr.near @t0, _hstr_10635
+            a3 := t0
+            t0 = 16
+            a4 := t0
+            invoke draw_text
+            else
+            t0 := r_s2
+            t0 += 120
+            t0 = mem32[t0]
+            mem64[stack + frame.l18] = t0
+            t0 = mem64[stack + frame.l18]
+            t1 = 3
+            if t0 >u t1 then
+            t0 = 3
+            mem64[stack + frame.l18] = t0
+            end
+            t0 = 0
+            r_s1 := t0
+            .L183:
+            t0 := r_s1
+            t1 = mem64[stack + frame.l18]
+            if t0 >=u t1 then
+                goto .L184
+            end
+            t0 = 32
+            t0 += 60
+            t0 = sext32(t0)
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t0 = sext32(t0)
+            t1 = 52
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            mem64[stack + frame.l20] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l20]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 46
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l12]
+            mem64[stack + frame.e3] = t0
+            movi @t0, 503316480
+            mem64[stack + frame.e4] = t0
+            t0 = 0
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 22
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l20]
+            t0 += 11
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 24
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 24
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            t0 := r_s2
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 156
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a2 := t0
+            t0 := r_s2
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 8
+            t0 = mem16[t0]
+            a3 := t0
+            t0 = mem64[stack + frame.l9]
+            a4 := t0
+            invoke draw_icon
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 54
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l20]
+            t0 += 5
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 74
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 18
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr_stack @t0, frame.l16
+            a2 := t0
+            t0 := r_s2
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 := r_s2
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 4
+            t0 = mem16[t0]
+            a4 := t0
+            invoke draw_text
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 11
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 54
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l20]
+            t0 += 23
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 74
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 18
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr_stack @t0, frame.l16
+            a2 := t0
+            t0 := r_s2
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 60
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 := r_s2
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 6
+            t0 = mem16[t0]
+            a4 := t0
+            invoke draw_text
             t0 := r_s1
             t0 += 1
             t0:32 := t0:32
             r_s1 := t0
-            goto .L60
-            .L61:
+            goto .L183
+            .L184:
+            end
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 224
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 1
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            t0 = 0
+            a2 := t0
+            t0 = mem64[stack + frame.l13]
+            a3 := t0
+            invoke fill_box
+            t0 := r_s2
+            t0 += 120
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 >u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 == 0 then
+                goto .L185
+            end
+            t0 := r_s2
+            t0 += 40
+            t0 = smem32[t0]
+            t1 = 201
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L185:
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 230
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 30
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l14]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l16
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l16
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            t0 := r_s2
+            t0 += 120
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 >u t1 then
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            addr_stack @t0, frame.l16
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 230
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 30
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l15
+            a1 := t0
+            addr_stack @t0, frame.l16
+            a2 := t0
+            addr.near @t0, _hstr_11044
+            a3 := t0
+            t0 = 9
+            a4 := t0
+            invoke draw_text
+        .ret:
+        end
+        ret
+    end
+
+align 4
+render_toast_card:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l4: u64, l5: u64, l6: u64, l7: u64, l9: u64, l10: u8[16], l11: u8[24], e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
+            r_s1 := a0
+            r_s2 := a1
+            t0 := r_s1
+            t0 += 120
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 == t1 then
+            goto .ret
+            end
+            t0 := r_s1
+            t0 += 8
+            t0 = mem32[t0]
+            r_s0 := t0
+            t0 := r_s1
+            a0 := t0
+            invoke toast_card_x
+            t0 := r0
+            r_s3 := t0
+            t0 := r_s1
+            t0 += 12
+            t0 = mem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l4] = t0
+            movi @t0, 4211081215
+            mem64[stack + frame.l5] = t0
+            movi @t0, 939524096
+            mem64[stack + frame.l6] = t0
+            movi @t0, 3238002687
+            mem64[stack + frame.l7] = t0
+            movi @t0, 4281218102
+            r_s4 := t0
+            movi @t0, 4284900966
+            mem64[stack + frame.l9] = t0
+            t0 = mem64[stack + frame.l4]
+            if t0 ~= 0 then
+            movi @t0, 4197198892
+            mem64[stack + frame.l5] = t0
+            movi @t0, 2013265920
+            mem64[stack + frame.l6] = t0
+            movi @t0, 620756991
+            mem64[stack + frame.l7] = t0
+            movi @t0, 4294111986
+            r_s4 := t0
+            movi @t0, 4289374890
+            mem64[stack + frame.l9] = t0
+            end
+            addr_stack @t0, frame.l11
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 34
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 70
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e1] = t0
+            t0 = 8
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l5]
+            mem64[stack + frame.e3] = t0
+            t0 = mem64[stack + frame.l6]
+            mem64[stack + frame.e4] = t0
+            t0 = mem64[stack + frame.l7]
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t0 += 14
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 34
+            t0 += 19
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 32
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 32
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l10
+            a1 := t0
+            t0 := r_s1
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 156
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a2 := t0
+            t0 := r_s1
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 8
+            t0 = mem16[t0]
+            a3 := t0
+            t0 := r_s4
+            a4 := t0
+            invoke draw_icon
+            addr_stack @t0, frame.l11
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l11
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 13
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l11
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l11
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t0 += 56
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 34
+            t0 += 12
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 68
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 22
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l10
+            a1 := t0
+            addr_stack @t0, frame.l11
+            a2 := t0
+            t0 := r_s1
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 := r_s1
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 4
+            t0 = mem16[t0]
+            a4 := t0
+            invoke draw_text
+            addr_stack @t0, frame.l11
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l11
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l11
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e0] = t0
+            t0 := r_s3
+            t0 += 56
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 34
+            t0 += 36
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 300
+            t0 -= 68
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 22
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l10
+            a1 := t0
+            addr_stack @t0, frame.l11
+            a2 := t0
+            t0 := r_s1
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 60
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 := r_s1
+            t0 += 3944
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = 196
+            t0 *= t1
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 += 6
+            t0 = mem16[t0]
+            a4 := t0
+            invoke draw_text
         .ret:
         end
         ret
@@ -5126,9 +16142,9 @@ render_quick_card:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l3: u64, l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u8[16], l15: u8[24], l16: u64, l17: u64, l18: u64, l19: u64, l21: u64, l22: u64, l23: u64, l24: u64, l26: u64, l27: u64, l28: u64, l29: u64, l30: u64, l31: u64, l32: u64, l33: u64, l34: u64, l35: u64, l36: u64, e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l3: u64, l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u8[16], l15: u8[24], l16: u64, l18: u64, l19: u64, l20: u64, l21: u64, l23: u64, l24: u64, l25: u64, l26: u64, l27: u64, l28: u64, l29: u64, l30: u64, l31: u64, l32: u64, l33: u64, l34: u64, e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
             r_s1 := a0
-            r_s3 := a1
+            r_s2 := a1
             t0 := r_s1
             t0 += 8
             t0 = mem32[t0]
@@ -5226,7 +16242,7 @@ render_quick_card:
             invoke sc1
             t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 = 244
+            t0 = 248
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -5238,7 +16254,7 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l14
@@ -5325,165 +16341,44 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             a0 := t0
             addr_stack @t0, frame.l14
             a1 := t0
             addr_stack @t0, frame.l15
             a2 := t0
-            addr.near @t0, _hstr_3822
+            addr.near @t0, _hstr_11518
             a3 := t0
             t0 = 10
             a4 := t0
             invoke draw_text
+            t0 = mem64[stack + frame.l11]
+            mem64[stack + frame.l16] = t0
+            t0 = mem64[stack + frame.l4]
+            if t0 ~= 0 then
+            t0 = mem64[stack + frame.l5]
+            mem64[stack + frame.l16] = t0
+            end
+            t0 := r_s2
+            t0 = mem64[t0]
+            a0 := t0
             t0 = mem64[stack + frame.l3]
             t0 += 268
             t0 = sext32(t0)
             t0 -= 58
             t0 = sext32(t0)
-            mem64[stack + frame.l16] = t0
+            a1 := t0
             t0 = 32
             t0 += 20
             t0 = sext32(t0)
-            mem64[stack + frame.l17] = t0
-            t0 = mem64[stack + frame.l11]
-            mem64[stack + frame.l18] = t0
+            a2 := t0
+            t0 := r_s0
+            a3 := t0
             t0 = mem64[stack + frame.l4]
-            if t0 ~= 0 then
-            t0 = mem64[stack + frame.l5]
-            mem64[stack + frame.l18] = t0
-            end
-            addr_stack @t0, frame.l14
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l16]
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc
-            t0 := r0
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l17]
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc
-            t0 := r0
-            mem64[stack + frame.e2] = t0
-            t0 = 42
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc1
-            t0 := r0
-            mem64[stack + frame.e3] = t0
-            t0 = 22
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc1
-            t0 := r0
             a4 := t0
-            a0 = mem64[stack + frame.e0]
-            a1 = mem64[stack + frame.e1]
-            a2 = mem64[stack + frame.e2]
-            a3 = mem64[stack + frame.e3]
-            invoke set_rect
-            t0 := r_s3
-            t0 = mem64[t0]
-            mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l14
-            mem64[stack + frame.e1] = t0
-            t0 = 11
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc1
-            t0 := r0
-            mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l18]
-            mem64[stack + frame.e3] = t0
-            movi @t0, 671088640
-            mem64[stack + frame.e4] = t0
-            t0 = 0
-            a5 := t0
-            a0 = mem64[stack + frame.e0]
-            a1 = mem64[stack + frame.e1]
-            a2 = mem64[stack + frame.e2]
-            a3 = mem64[stack + frame.e3]
-            a4 = mem64[stack + frame.e4]
-            invoke draw_card
             t0 = mem64[stack + frame.l16]
-            t0 += 2
-            t0 = sext32(t0)
-            mem64[stack + frame.l19] = t0
-            t0 = mem64[stack + frame.l4]
-            if t0 ~= 0 then
-            t0 = mem64[stack + frame.l16]
-            t0 += 22
-            t0 = sext32(t0)
-            mem64[stack + frame.l19] = t0
-            end
-            addr_stack @t0, frame.l14
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l19]
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc
-            t0 := r0
-            mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l17]
-            t0 += 2
-            t0 = sext32(t0)
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc
-            t0 := r0
-            mem64[stack + frame.e2] = t0
-            t0 = 18
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc1
-            t0 := r0
-            mem64[stack + frame.e3] = t0
-            t0 = 18
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc1
-            t0 := r0
-            a4 := t0
-            a0 = mem64[stack + frame.e0]
-            a1 = mem64[stack + frame.e1]
-            a2 = mem64[stack + frame.e2]
-            a3 = mem64[stack + frame.e3]
-            invoke set_rect
-            t0 := r_s3
-            t0 = mem64[t0]
-            mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l14
-            mem64[stack + frame.e1] = t0
-            t0 = 9
-            a0 := t0
-            t0 := r_s0
-            a1 := t0
-            invoke sc1
-            t0 := r0
-            mem64[stack + frame.e2] = t0
-            movi @t0, 4294967295
-            mem64[stack + frame.e3] = t0
-            movi @t0, 603979776
-            mem64[stack + frame.e4] = t0
-            t0 = 0
             a5 := t0
-            a0 = mem64[stack + frame.e0]
-            a1 = mem64[stack + frame.e1]
-            a2 = mem64[stack + frame.e2]
-            a3 = mem64[stack + frame.e3]
-            a4 = mem64[stack + frame.e4]
-            invoke draw_card
+            invoke draw_switch
             addr_stack @t0, frame.l15
             mem64[stack + frame.e0] = t0
             t0 = 1
@@ -5541,30 +16436,30 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             a0 := t0
             addr_stack @t0, frame.l14
             a1 := t0
             addr_stack @t0, frame.l15
             a2 := t0
-            addr.near @t0, _hstr_3978
+            addr.near @t0, _hstr_11593
             a3 := t0
             t0 = 12
             a4 := t0
             invoke draw_text
             t0 = 0
-            r_s2 := t0
-            .L62:
-            t0 := r_s2
+            r_s3 := t0
+            .L186:
+            t0 := r_s3
             t1 = 8
             if t0 >=u t1 then
-                goto .L63
+                goto .L187
             end
             t0 = mem64[stack + frame.l3]
             t0 += 16
             t0 = sext32(t0)
             mem64[stack + frame.e0] = t0
-            t0 := r_s2
+            t0 := r_s3
             t0 = sext32(t0)
             t1 = 30
             t0 *= t1
@@ -5573,22 +16468,22 @@ render_quick_card:
             t0 = mem64[stack + frame.e0]
             t0 += t1
             t0 = sext32(t0)
-            mem64[stack + frame.l21] = t0
+            mem64[stack + frame.l18] = t0
             t0 = 32
             t0 += 80
             t0 = sext32(t0)
-            mem64[stack + frame.l22] = t0
-            t0 := r_s2
+            mem64[stack + frame.l19] = t0
+            t0 := r_s3
             a0 := t0
             t0 = 2
             t0:32 := t0:32
             a1 := t0
             invoke _gfx_accent_shade
             t0 := r0
-            mem64[stack + frame.l23] = t0
+            mem64[stack + frame.l20] = t0
             movi @t0, 805306368
-            mem64[stack + frame.l24] = t0
-            t0 := r_s2
+            mem64[stack + frame.l21] = t0
+            t0 := r_s3
             mem64[stack + frame.e0] = t0
             t0 := r_s1
             t0 += 16
@@ -5597,18 +16492,18 @@ render_quick_card:
             t0 = mem64[stack + frame.e0]
             if t0 == t1 then
             movi @t0, 4294967295
-            mem64[stack + frame.l24] = t0
+            mem64[stack + frame.l21] = t0
             end
             addr_stack @t0, frame.l14
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l21]
+            t0 = mem64[stack + frame.l18]
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l22]
+            t0 = mem64[stack + frame.l19]
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -5634,7 +16529,7 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l14
@@ -5646,9 +16541,9 @@ render_quick_card:
             invoke sc1
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l23]
+            t0 = mem64[stack + frame.l20]
             mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.l24]
+            t0 = mem64[stack + frame.l21]
             mem64[stack + frame.e4] = t0
             t0 = 0
             a5 := t0
@@ -5658,7 +16553,7 @@ render_quick_card:
             a3 = mem64[stack + frame.e3]
             a4 = mem64[stack + frame.e4]
             invoke draw_card
-            t0 := r_s2
+            t0 := r_s3
             mem64[stack + frame.e0] = t0
             t0 := r_s1
             t0 += 16
@@ -5668,7 +16563,7 @@ render_quick_card:
             if t0 == t1 then
             addr_stack @t0, frame.l14
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l21]
+            t0 = mem64[stack + frame.l18]
             t0 += 7
             t0 = sext32(t0)
             a0 := t0
@@ -5677,7 +16572,7 @@ render_quick_card:
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l22]
+            t0 = mem64[stack + frame.l19]
             t0 += 7
             t0 = sext32(t0)
             a0 := t0
@@ -5705,7 +16600,7 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l14
@@ -5724,12 +16619,12 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             invoke fill_box
             end
-            t0 := r_s2
+            t0 := r_s3
             t0 += 1
             t0:32 := t0:32
-            r_s2 := t0
-            goto .L62
-            .L63:
+            r_s3 := t0
+            goto .L186
+            .L187:
             addr_stack @t0, frame.l14
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l3]
@@ -5742,7 +16637,7 @@ render_quick_card:
             t0 := r0
             mem64[stack + frame.e1] = t0
             t0 = 32
-            t0 += 116
+            t0 += 110
             t0 = sext32(t0)
             a0 := t0
             t0 := r_s0
@@ -5757,7 +16652,7 @@ render_quick_card:
             invoke sc1
             t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 = 18
+            t0 = 16
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -5769,13 +16664,13 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             a0 := t0
             addr_stack @t0, frame.l14
             a1 := t0
             addr_stack @t0, frame.l15
             a2 := t0
-            addr.near @t0, _hstr_4139
+            addr.near @t0, _hstr_11754
             a3 := t0
             t0 = 13
             a4 := t0
@@ -5800,11 +16695,11 @@ render_quick_card:
             mem32[t1] = t0
             t0 = 0
             r_s4 := t0
-            .L64:
+            .L188:
             t0 := r_s4
             t1 = 3
             if t0 >=s t1 then
-                goto .L65
+                goto .L189
             end
             t0 = mem64[stack + frame.l3]
             t0 += 16
@@ -5818,20 +16713,20 @@ render_quick_card:
             t0 = mem64[stack + frame.e0]
             t0 += t1
             t0 = sext32(t0)
-            mem64[stack + frame.l26] = t0
+            mem64[stack + frame.l23] = t0
             t0 = 32
-            t0 += 140
+            t0 += 130
             t0 = sext32(t0)
-            mem64[stack + frame.l27] = t0
+            mem64[stack + frame.l24] = t0
             t0 = 0
-            mem64[stack + frame.l28] = t0
-            addr.near @t0, _hstr_4184
-            mem64[stack + frame.l29] = t0
+            mem64[stack + frame.l25] = t0
+            addr.near @t0, _hstr_11799
+            mem64[stack + frame.l26] = t0
             t0 := r_s4
             t1 = 0
             if t0 == t1 then
-            addr.near @t0, _hstr_4191
-            mem64[stack + frame.l29] = t0
+            addr.near @t0, _hstr_11806
+            mem64[stack + frame.l26] = t0
             t0 := r_s1
             t0 += 8
             t0 = mem32[t0]
@@ -5841,13 +16736,13 @@ render_quick_card:
             else
                 t0 = 0
             end
-            mem64[stack + frame.l28] = t0
+            mem64[stack + frame.l25] = t0
             else
             t0 := r_s4
             t1 = 1
             if t0 == t1 then
-            addr.near @t0, _hstr_4204
-            mem64[stack + frame.l29] = t0
+            addr.near @t0, _hstr_11819
+            mem64[stack + frame.l26] = t0
             t0 := r_s1
             t0 += 8
             t0 = mem32[t0]
@@ -5858,7 +16753,7 @@ render_quick_card:
                 t0 = 0
             end
             if t0 == 0 then
-                goto .L66
+                goto .L190
             end
             t0 := r_s1
             t0 += 8
@@ -5869,11 +16764,11 @@ render_quick_card:
             else
                 t0 = 0
             end
-            .L66:
-            mem64[stack + frame.l28] = t0
+            .L190:
+            mem64[stack + frame.l25] = t0
             else
-            addr.near @t0, _hstr_4219
-            mem64[stack + frame.l29] = t0
+            addr.near @t0, _hstr_11834
+            mem64[stack + frame.l26] = t0
             t0 := r_s1
             t0 += 8
             t0 = mem32[t0]
@@ -5883,21 +16778,21 @@ render_quick_card:
             else
                 t0 = 0
             end
-            mem64[stack + frame.l28] = t0
+            mem64[stack + frame.l25] = t0
             end
             end
             t0 = mem64[stack + frame.l12]
-            mem64[stack + frame.l30] = t0
+            mem64[stack + frame.l27] = t0
             addr_stack @t0, frame.l15
             t0 += 12
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l9]
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            t0 = mem64[stack + frame.l28]
+            t0 = mem64[stack + frame.l25]
             if t0 ~= 0 then
             t0 = mem64[stack + frame.l5]
-            mem64[stack + frame.l30] = t0
+            mem64[stack + frame.l27] = t0
             addr_stack @t0, frame.l15
             t0 += 12
             mem64[stack + frame.e0] = t0
@@ -5907,14 +16802,14 @@ render_quick_card:
             end
             addr_stack @t0, frame.l14
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l26]
+            t0 = mem64[stack + frame.l23]
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l27]
+            t0 = mem64[stack + frame.l24]
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -5928,7 +16823,7 @@ render_quick_card:
             invoke sc1
             t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 = 28
+            t0 = 26
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -5940,7 +16835,7 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l14
@@ -5952,7 +16847,7 @@ render_quick_card:
             invoke sc1
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l30]
+            t0 = mem64[stack + frame.l27]
             mem64[stack + frame.e3] = t0
             movi @t0, 570425344
             mem64[stack + frame.e4] = t0
@@ -5964,13 +16859,13 @@ render_quick_card:
             a3 = mem64[stack + frame.e3]
             a4 = mem64[stack + frame.e4]
             invoke draw_card
-            t0 := r_s3
+            t0 := r_s2
             a0 := t0
             addr_stack @t0, frame.l14
             a1 := t0
             addr_stack @t0, frame.l15
             a2 := t0
-            t0 = mem64[stack + frame.l29]
+            t0 = mem64[stack + frame.l26]
             a3 := t0
             t0 = 4
             a4 := t0
@@ -5979,8 +16874,170 @@ render_quick_card:
             t0 += 1
             t0 = sext32(t0)
             r_s4 := t0
-            goto .L64
-            .L65:
+            goto .L188
+            .L189:
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l3]
+            t0 += 16
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 166
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 16
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr.near @t0, _hstr_11939
+            a2 := t0
+            t0 = 28
+            a3 := t0
+            t0 = mem64[stack + frame.l10]
+            a4 := t0
+            invoke draw_icon
+            addr_stack @t0, frame.l15
+            mem64[stack + frame.e0] = t0
+            t0 = 2
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 12
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l9]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l15
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l14
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l3]
+            t0 += 38
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 32
+            t0 += 162
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 140
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 24
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l14
+            a1 := t0
+            addr_stack @t0, frame.l15
+            a2 := t0
+            addr.near @t0, _hstr_11994
+            a3 := t0
+            t0 = 11
+            a4 := t0
+            invoke draw_text
+            t0 = mem64[stack + frame.l11]
+            mem64[stack + frame.l28] = t0
+            t0 := r_s1
+            t0 += 60
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 = mem64[stack + frame.l5]
+            mem64[stack + frame.l28] = t0
+            end
+            t0 := r_s2
+            t0 = mem64[t0]
+            a0 := t0
+            t0 = mem64[stack + frame.l3]
+            t0 += 268
+            t0 = sext32(t0)
+            t0 -= 58
+            t0 = sext32(t0)
+            a1 := t0
+            t0 = 32
+            t0 += 163
+            t0 = sext32(t0)
+            a2 := t0
+            t0 := r_s0
+            a3 := t0
+            t0 := r_s1
+            t0 += 60
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            a4 := t0
+            t0 = mem64[stack + frame.l28]
+            a5 := t0
+            invoke draw_switch
             addr_stack @t0, frame.l14
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l3]
@@ -5993,7 +17050,7 @@ render_quick_card:
             t0 := r0
             mem64[stack + frame.e1] = t0
             t0 = 32
-            t0 += 182
+            t0 += 191
             t0 = sext32(t0)
             a0 := t0
             t0 := r_s0
@@ -6022,7 +17079,7 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             t0 = mem64[t0]
             a0 := t0
             addr_stack @t0, frame.l14
@@ -6035,17 +17092,17 @@ render_quick_card:
             t0 = mem64[stack + frame.l3]
             t0 += 14
             t0 = sext32(t0)
-            mem64[stack + frame.l31] = t0
+            mem64[stack + frame.l29] = t0
             t0 = 32
-            t0 += 194
+            t0 += 198
             t0 = sext32(t0)
-            mem64[stack + frame.l32] = t0
+            mem64[stack + frame.l30] = t0
             t0 = 268
             t0 -= 28
             t0 = sext32(t0)
-            mem64[stack + frame.l33] = t0
+            mem64[stack + frame.l31] = t0
             t0 = 34
-            mem64[stack + frame.l34] = t0
+            mem64[stack + frame.l32] = t0
             t0 = 3
             t0:32 := t0:32
             a0 := t0
@@ -6054,45 +17111,45 @@ render_quick_card:
             a1 := t0
             invoke _gfx_accent_shade
             t0 := r0
-            mem64[stack + frame.l35] = t0
+            mem64[stack + frame.l33] = t0
             t0 := r_s1
             t0 += 40
             t0 = smem32[t0]
-            t1 = 60
+            t1 = 240
             if t0 == t1 then
             movi @t0, 637534208
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l35]
+            t0 = mem64[stack + frame.l33]
             movi @t1, 16777215
             t0 &= t1
             t1 := t0
             t0 = mem64[stack + frame.e0]
             t0 |= t1
-            mem64[stack + frame.l36] = t0
+            mem64[stack + frame.l34] = t0
             addr_stack @t0, frame.l14
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l31]
+            t0 = mem64[stack + frame.l29]
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l32]
+            t0 = mem64[stack + frame.l30]
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l33]
+            t0 = mem64[stack + frame.l31]
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc1
             t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.l34]
+            t0 = mem64[stack + frame.l32]
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -6104,7 +17161,7 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             t0 = mem64[t0]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l14
@@ -6116,7 +17173,7 @@ render_quick_card:
             invoke sc1
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l36]
+            t0 = mem64[stack + frame.l34]
             a3 := t0
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
@@ -6125,7 +17182,7 @@ render_quick_card:
             end
             addr_stack @t0, frame.l14
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l31]
+            t0 = mem64[stack + frame.l29]
             t0 += 10
             t0 = sext32(t0)
             a0 := t0
@@ -6134,7 +17191,7 @@ render_quick_card:
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l32]
+            t0 = mem64[stack + frame.l30]
             t0 += 9
             t0 = sext32(t0)
             a0 := t0
@@ -6162,15 +17219,15 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             a0 := t0
             addr_stack @t0, frame.l14
             a1 := t0
-            addr.near @t0, _hstr_4436
+            addr.near @t0, _hstr_12170
             a2 := t0
             t0 = 24
             a3 := t0
-            t0 = mem64[stack + frame.l35]
+            t0 = mem64[stack + frame.l33]
             a4 := t0
             invoke draw_icon
             addr_stack @t0, frame.l15
@@ -6199,7 +17256,7 @@ render_quick_card:
             mem32[t1] = t0
             addr_stack @t0, frame.l14
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l31]
+            t0 = mem64[stack + frame.l29]
             t0 += 34
             t0 = sext32(t0)
             a0 := t0
@@ -6208,14 +17265,14 @@ render_quick_card:
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l32]
+            t0 = mem64[stack + frame.l30]
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l33]
+            t0 = mem64[stack + frame.l31]
             t0 -= 40
             t0 = sext32(t0)
             a0 := t0
@@ -6224,7 +17281,7 @@ render_quick_card:
             invoke sc1
             t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.l34]
+            t0 = mem64[stack + frame.l32]
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -6236,17 +17293,447 @@ render_quick_card:
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
-            t0 := r_s3
+            t0 := r_s2
             a0 := t0
             addr_stack @t0, frame.l14
             a1 := t0
             addr_stack @t0, frame.l15
             a2 := t0
-            addr.near @t0, _hstr_4491
+            addr.near @t0, _hstr_12225
             a3 := t0
             t0 = 12
             a4 := t0
             invoke draw_text
+        .ret:
+        end
+        ret
+    end
+
+align 4
+render_desktop_menu:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u8[16], l13: u8[24], l16: u64, e0: u64, e1: u64, e2: u64, e3: u64, e4: u64), align 16
+            mem64[stack + frame.l0] = a0
+            r_s2 := a1
+            t0 = mem64[stack + frame.l0]
+            t0 += 8
+            t0 = mem32[t0]
+            r_s0 := t0
+            t0 = mem64[stack + frame.l0]
+            t0 += 108
+            t0 = smem32[t0]
+            r_s4 := t0
+            t0 = mem64[stack + frame.l0]
+            t0 += 112
+            t0 = smem32[t0]
+            mem64[stack + frame.l4] = t0
+            t0 = mem64[stack + frame.l0]
+            t0 += 12
+            t0 = mem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l5] = t0
+            t0 = mem64[stack + frame.l0]
+            t0 += 16
+            t0 = mem32[t0]
+            a0 := t0
+            t0 = 2
+            t0:32 := t0:32
+            a1 := t0
+            invoke _gfx_accent_shade
+            t0 := r0
+            mem64[stack + frame.l6] = t0
+            movi @t0, 4210554871
+            mem64[stack + frame.l7] = t0
+            movi @t0, 939524096
+            mem64[stack + frame.l8] = t0
+            movi @t0, 3103784959
+            mem64[stack + frame.l9] = t0
+            movi @t0, 4281218102
+            mem64[stack + frame.l10] = t0
+            movi @t0, 536870912
+            mem64[stack + frame.l11] = t0
+            t0 = mem64[stack + frame.l5]
+            if t0 ~= 0 then
+            movi @t0, 4197198892
+            mem64[stack + frame.l7] = t0
+            movi @t0, 1879048192
+            mem64[stack + frame.l8] = t0
+            movi @t0, 553648127
+            mem64[stack + frame.l9] = t0
+            movi @t0, 4294111986
+            mem64[stack + frame.l10] = t0
+            movi @t0, 620756991
+            mem64[stack + frame.l11] = t0
+            end
+            addr_stack @t0, frame.l13
+            t0 += 8
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l13
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            t0:32 := t0:32
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l13
+            t0 += 4
+            mem64[stack + frame.e0] = t0
+            t0 = 13
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l13
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l12
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l4]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 208
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 148
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l12
+            mem64[stack + frame.e1] = t0
+            t0 = 7
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l7]
+            mem64[stack + frame.e3] = t0
+            t0 = mem64[stack + frame.l8]
+            mem64[stack + frame.e4] = t0
+            t0 = mem64[stack + frame.l9]
+            a5 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            a4 = mem64[stack + frame.e4]
+            invoke draw_card
+            t0 = 0
+            r_s1 := t0
+            .L191:
+            t0 := r_s1
+            t1 = 4
+            if t0 >=s t1 then
+                goto .L192
+            end
+            t0 = mem64[stack + frame.l4]
+            t0 += 8
+            t0 = sext32(t0)
+            mem64[stack + frame.e0] = t0
+            t0 := r_s1
+            t1 = 32
+            t0 *= t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            t0 = sext32(t0)
+            r_s3 := t0
+            t0 := r_s1
+            t1 = 2
+            if t0 >=s t1 then
+            t0 := r_s3
+            t0 += 6
+            t0 = sext32(t0)
+            r_s3 := t0
+            end
+            t0 = mem64[stack + frame.l0]
+            t0 += 40
+            t0 = smem32[t0]
+            mem64[stack + frame.e0] = t0
+            t0 = 250
+            t1 := r_s1
+            t0 += t1
+            t0 = sext32(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            mem64[stack + frame.l16] = t0
+            t0 = mem64[stack + frame.l16]
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l12
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 6
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 := r_s3
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 208
+            t0 -= 12
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 30
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l12
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l6]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            addr_stack @t0, frame.l13
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            movi @t0, 4294967295
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            else
+            addr_stack @t0, frame.l13
+            t0 += 12
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l10]
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            end
+            addr_stack @t0, frame.l12
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 16
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 := r_s3
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 208
+            t0 -= 28
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 30
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            t1 = 0
+            if t0 == t1 then
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l12
+            a1 := t0
+            addr_stack @t0, frame.l13
+            a2 := t0
+            addr.near @t0, _hstr_12475
+            a3 := t0
+            t0 = 19
+            a4 := t0
+            invoke draw_text
+            else
+            t0 := r_s1
+            t1 = 1
+            if t0 == t1 then
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l12
+            a1 := t0
+            addr_stack @t0, frame.l13
+            a2 := t0
+            addr.near @t0, _hstr_12489
+            a3 := t0
+            t0 = 19
+            a4 := t0
+            invoke draw_text
+            else
+            t0 := r_s1
+            t1 = 2
+            if t0 == t1 then
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l12
+            a1 := t0
+            addr_stack @t0, frame.l13
+            a2 := t0
+            addr.near @t0, _hstr_12503
+            a3 := t0
+            t0 = 13
+            a4 := t0
+            invoke draw_text
+            else
+            t0 := r_s2
+            a0 := t0
+            addr_stack @t0, frame.l12
+            a1 := t0
+            addr_stack @t0, frame.l13
+            a2 := t0
+            addr.near @t0, _hstr_12514
+            a3 := t0
+            t0 = 10
+            a4 := t0
+            invoke draw_text
+            end
+            end
+            end
+            t0 := r_s1
+            t0 += 1
+            t0 = sext32(t0)
+            r_s1 := t0
+            goto .L191
+            .L192:
+            addr_stack @t0, frame.l12
+            mem64[stack + frame.e0] = t0
+            t0 := r_s4
+            t0 += 12
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l4]
+            t0 += 74
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 208
+            t0 -= 24
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 1
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s2
+            t0 = mem64[t0]
+            a0 := t0
+            addr_stack @t0, frame.l12
+            a1 := t0
+            t0 = 0
+            a2 := t0
+            t0 = mem64[stack + frame.l11]
+            a3 := t0
+            invoke fill_box
         .ret:
         end
         ret
@@ -6259,13 +17746,13 @@ render:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l10: u8[16], l11: u8[24], l12: u64, l13: u64, l14: u64, l15: u64, e0: u64, e1: u64, e2: u64, e3: u64), align 16
-            r_s2 := a0
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l10: u8[16], l11: u8[24], l12: u64, l13: u64, l14: u64, l15: u64, l16: u64, l17: u64, e0: u64, e1: u64, e2: u64, e3: u64), align 16
+            r_s1 := a0
             r_s3 := a1
             t0 := r_s3
             t0 = mem64[t0]
             r_s4 := t0
-            t0 := r_s2
+            t0 := r_s1
             t0 += 8
             t0 = mem32[t0]
             r_s0 := t0
@@ -6298,16 +17785,16 @@ render:
             t0 = mem64[t0]
             mem64[stack + frame.l8] = t0
             t0 = 0
-            r_s1 := t0
-            .L67:
-            t0 := r_s1
+            r_s2 := t0
+            .L193:
+            t0 := r_s2
             t1 = mem64[stack + frame.l7]
             if t0 >=u t1 then
-                goto .L68
+                goto .L194
             end
             t0 = mem64[stack + frame.l8]
             mem64[stack + frame.e0] = t0
-            t0 := r_s1
+            t0 := r_s2
             t0 <<= 2
             t1 = mem64[stack + frame.e0]
             t0 += t1
@@ -6315,11 +17802,11 @@ render:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem32[t1] = t0
-            t0 := r_s1
+            t0 := r_s2
             t0 += 1
-            r_s1 := t0
-            goto .L67
-            .L68:
+            r_s2 := t0
+            goto .L193
+            .L194:
             addr_stack @t0, frame.l11
             mem64[stack + frame.e0] = t0
             t0 = 2
@@ -6357,7 +17844,7 @@ render:
             t0 = mem64[stack + frame.l6]
             a4 := t0
             invoke set_rect
-            t0 := r_s2
+            t0 := r_s1
             t0 += 20
             t0 = mem32[t0]
             t1 = 0
@@ -6384,7 +17871,7 @@ render:
             a3 := t0
             invoke draw_grad_rect
             end
-            t0 := r_s2
+            t0 := r_s1
             t0 += 40
             t0 = smem32[t0]
             t1 = 1
@@ -6394,9 +17881,9 @@ render:
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L69
+                goto .L195
             end
-            t0 := r_s2
+            t0 := r_s1
             t0 += 36
             t0 = mem32[t0]
             t1 = 1
@@ -6405,7 +17892,7 @@ render:
             else
                 t0 = 0
             end
-            .L69:
+            .L195:
             if t0 ~= 0 then
             addr_stack @t0, frame.l10
             mem64[stack + frame.e0] = t0
@@ -6497,66 +17984,28 @@ render:
             a1 := t0
             addr_stack @t0, frame.l11
             a2 := t0
-            addr.near @t0, _hstr_4695
+            addr.near @t0, _hstr_12761
             a3 := t0
             t0 = 12
             a4 := t0
             invoke draw_text
-            addr_stack @t0, frame.l11
-            t0 += 16
-            mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l12]
-            t1 = 2
-            t0 |= t1
-            t1 = mem64[stack + frame.e0]
-            mem32[t1] = t0
-            addr_stack @t0, frame.l10
-            a0 := t0
-            t0 = 0
-            a1 := t0
-            t0 = 0
-            a2 := t0
-            t0 = mem64[stack + frame.l4]
-            a3 := t0
-            t0 = mem64[stack + frame.l6]
-            a4 := t0
-            invoke set_rect
-            t0 := r_s3
-            a0 := t0
-            addr_stack @t0, frame.l10
-            a1 := t0
-            addr_stack @t0, frame.l11
-            a2 := t0
-            t0 := r_s2
-            t0 += 64
-            mem64[stack + frame.e0] = t0
-            t0 = 0
-            t1 = mem64[stack + frame.e0]
-            t0 += t1
-            a3 := t0
-            t0 := r_s2
-            t0 += 52
-            t0 = mem32[t0]
-            a4 := t0
-            invoke draw_text
-            t0 := r_s2
+            t0 := r_s1
             t0 = smem32[t0]
-            t0 -= 96
-            t0 = sext32(t0)
+            t0 >>>= 1
             mem64[stack + frame.l13] = t0
-            t0 := r_s2
+            t0 := r_s1
             t0 += 40
             t0 = smem32[t0]
-            t1 = 3
+            t1 = 2
             if t0 == t1 then
                 t0 = 1
             else
                 t0 = 0
             end
             if t0 ~= 0 then
-                goto .L70
+                goto .L196
             end
-            t0 := r_s2
+            t0 := r_s1
             t0 += 36
             t0 = mem32[t0]
             t1 = 2
@@ -6565,12 +18014,12 @@ render:
             else
                 t0 = 0
             end
-            .L70:
+            .L196:
             if t0 ~= 0 then
             addr_stack @t0, frame.l10
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l13]
-            t0 -= 8
+            t0 -= 68
             t0 = sext32(t0)
             a0 := t0
             t0 := r_s0
@@ -6585,7 +18034,7 @@ render:
             invoke sc
             t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = 100
+            t0 = 136
             a0 := t0
             t0 := r_s0
             a1 := t0
@@ -6622,53 +18071,269 @@ render:
             a2 = mem64[stack + frame.e2]
             invoke fill_box
             end
+            addr_stack @t0, frame.l11
+            t0 += 16
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l12]
+            t1 = 2
+            t0 |= t1
+            t1 = mem64[stack + frame.e0]
+            mem32[t1] = t0
+            addr_stack @t0, frame.l10
+            a0 := t0
+            t0 = 0
+            a1 := t0
+            t0 = 0
+            a2 := t0
+            t0 = mem64[stack + frame.l4]
+            a3 := t0
+            t0 = mem64[stack + frame.l6]
+            a4 := t0
+            invoke set_rect
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l10
+            a1 := t0
+            addr_stack @t0, frame.l11
+            a2 := t0
+            t0 := r_s1
+            t0 += 144
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            t1 = mem64[stack + frame.e0]
+            t0 += t1
+            a3 := t0
+            t0 := r_s1
+            t0 += 52
+            t0 = mem32[t0]
+            a4 := t0
+            invoke draw_text
+            t0 := r_s1
+            t0 = smem32[t0]
+            t0 -= 96
+            t0 = sext32(t0)
+            mem64[stack + frame.l14] = t0
             t0 = 16
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc1
             t0 := r0
-            mem64[stack + frame.l14] = t0
+            mem64[stack + frame.l15] = t0
             t0 = mem64[stack + frame.l6]
-            t1 = mem64[stack + frame.l14]
+            t1 = mem64[stack + frame.l15]
             t0 -= t1
             t0 = sext32(t0)
             t0 >>>= 1
-            mem64[stack + frame.l15] = t0
+            mem64[stack + frame.l16] = t0
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            t1 = 3
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L197
+            end
+            t0 := r_s1
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 3
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L197:
+            if t0 ~= 0 then
             addr_stack @t0, frame.l10
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l13]
+            t0 = mem64[stack + frame.l14]
+            t0 -= 5
+            t0 = sext32(t0)
             a0 := t0
             t0 := r_s0
             a1 := t0
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l15]
+            t0 = 3
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l14]
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
             mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.l14]
+            t0 = 22
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
             a4 := t0
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
+            t0 := r_s4
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            movi @t0, 822083583
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l14]
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = mem64[stack + frame.l16]
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l15]
+            mem64[stack + frame.e3] = t0
+            t0 = mem64[stack + frame.l15]
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s1
+            t0 += 68
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
             t0 := r_s3
             a0 := t0
             addr_stack @t0, frame.l10
             a1 := t0
-            addr.near @t0, _hstr_4811
+            addr.near @t0, _hstr_12933
+            a2 := t0
+            t0 = 24
+            a3 := t0
+            movi @t0, 2701131775
+            a4 := t0
+            invoke draw_icon
+            else
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l10
+            a1 := t0
+            addr.near @t0, _hstr_12943
             a2 := t0
             t0 = 22
             a3 := t0
             movi @t0, 4294967295
             a4 := t0
             invoke draw_icon
+            end
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            t1 = 4
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L198
+            end
+            t0 := r_s1
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 4
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L198:
+            if t0 ~= 0 then
             addr_stack @t0, frame.l10
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l13]
+            t0 = mem64[stack + frame.l14]
+            t0 += 23
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 3
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 22
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s4
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            movi @t0, 822083583
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l14]
             t0 += 28
             t0 = sext32(t0)
             a0 := t0
@@ -6677,31 +18342,197 @@ render:
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l15]
+            t0 = mem64[stack + frame.l16]
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l14]
+            t0 = mem64[stack + frame.l15]
             mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.l14]
+            t0 = mem64[stack + frame.l15]
             a4 := t0
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
             a2 = mem64[stack + frame.e2]
             a3 = mem64[stack + frame.e3]
             invoke set_rect
+            t0 := r_s1
+            t0 += 64
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
             t0 := r_s3
             a0 := t0
             addr_stack @t0, frame.l10
             a1 := t0
-            addr.near @t0, _hstr_4834
+            addr.near @t0, _hstr_13017
+            a2 := t0
+            t0 = 30
+            a3 := t0
+            movi @t0, 2701131775
+            a4 := t0
+            invoke draw_icon
+            else
+            t0 := r_s3
+            a0 := t0
+            addr_stack @t0, frame.l10
+            a1 := t0
+            addr.near @t0, _hstr_13027
             a2 := t0
             t0 = 21
             a3 := t0
             movi @t0, 4294967295
             a4 := t0
             invoke draw_icon
+            t0 := r_s1
+            t0 += 120
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 >u t1 then
+            t0 := r_s1
+            t0 += 16
+            t0 = mem32[t0]
+            a0 := t0
+            t0 = 2
+            t0:32 := t0:32
+            a1 := t0
+            invoke _gfx_accent_shade
+            t0 := r0
+            mem64[stack + frame.l17] = t0
             addr_stack @t0, frame.l10
             mem64[stack + frame.e0] = t0
-            t0 = mem64[stack + frame.l13]
+            t0 = mem64[stack + frame.l14]
+            t0 += 40
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 6
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s4
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e1] = t0
+            t0 = 3
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = mem64[stack + frame.l17]
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            end
+            t0 := r_s1
+            t0 += 40
+            t0 = smem32[t0]
+            t1 = 5
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            if t0 ~= 0 then
+                goto .L199
+            end
+            t0 := r_s1
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 5
+            if t0 == t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            .L199:
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l14]
+            t0 += 51
+            t0 = sext32(t0)
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e1] = t0
+            t0 = 3
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            t0 = 26
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e3] = t0
+            t0 = 22
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            a4 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            a3 = mem64[stack + frame.e3]
+            invoke set_rect
+            t0 := r_s4
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e1] = t0
+            t0 = 5
+            a0 := t0
+            t0 := r_s0
+            a1 := t0
+            invoke sc1
+            t0 := r0
+            mem64[stack + frame.e2] = t0
+            movi @t0, 822083583
+            a3 := t0
+            a0 = mem64[stack + frame.e0]
+            a1 = mem64[stack + frame.e1]
+            a2 = mem64[stack + frame.e2]
+            invoke fill_box
+            end
+            addr_stack @t0, frame.l10
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l14]
             t0 += 56
             t0 = sext32(t0)
             a0 := t0
@@ -6710,11 +18541,11 @@ render:
             invoke sc
             t0 := r0
             mem64[stack + frame.e1] = t0
-            t0 = mem64[stack + frame.l15]
+            t0 = mem64[stack + frame.l16]
             mem64[stack + frame.e2] = t0
-            t0 = mem64[stack + frame.l14]
+            t0 = mem64[stack + frame.l15]
             mem64[stack + frame.e3] = t0
-            t0 = mem64[stack + frame.l14]
+            t0 = mem64[stack + frame.l15]
             a4 := t0
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
@@ -6725,34 +18556,94 @@ render:
             a0 := t0
             addr_stack @t0, frame.l10
             a1 := t0
-            addr.near @t0, _hstr_4857
+            addr.near @t0, _hstr_13146
             a2 := t0
             t0 = 24
             a3 := t0
             movi @t0, 4294967295
             a4 := t0
             invoke draw_icon
-            t0 := r_s2
+            t0 := r_s1
             t0 += 36
             t0 = mem32[t0]
             t1 = 1
             if t0 == t1 then
-            t0 := r_s2
+            t0 := r_s1
             a0 := t0
             t0 := r_s3
             a1 := t0
             invoke render_launcher_card
             else
-            t0 := r_s2
+            t0 := r_s1
             t0 += 36
             t0 = mem32[t0]
             t1 = 2
             if t0 == t1 then
-            t0 := r_s2
+            t0 := r_s1
+            a0 := t0
+            t0 := r_s3
+            a1 := t0
+            invoke render_calendar_card
+            else
+            t0 := r_s1
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 3
+            if t0 == t1 then
+            t0 := r_s1
+            a0 := t0
+            t0 := r_s3
+            a1 := t0
+            invoke render_network_card
+            else
+            t0 := r_s1
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 4
+            if t0 == t1 then
+            t0 := r_s1
+            a0 := t0
+            t0 := r_s3
+            a1 := t0
+            invoke render_notif_card
+            else
+            t0 := r_s1
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 5
+            if t0 == t1 then
+            t0 := r_s1
             a0 := t0
             t0 := r_s3
             a1 := t0
             invoke render_quick_card
+            else
+            t0 := r_s1
+            t0 += 36
+            t0 = mem32[t0]
+            t1 = 6
+            if t0 == t1 then
+            t0 := r_s1
+            a0 := t0
+            t0 := r_s3
+            a1 := t0
+            invoke render_desktop_menu
+            else
+            t0 := r_s1
+            t0 += 124
+            t0 = mem32[t0]
+            t1 = 0
+            if t0 ~= t1 then
+            t0 := r_s1
+            a0 := t0
+            t0 := r_s3
+            a1 := t0
+            invoke render_toast_card
+            end
+            end
+            end
+            end
+            end
             end
             end
             t0 := r_s4
@@ -6769,72 +18660,198 @@ render:
 end
 
 region rodata
-_hstr_480:
+_hstr_1015:
     byte 84, 101, 114, 109, 105, 110, 97, 108, 0
-_hstr_487:
-    byte 70, 105, 108, 101, 115, 0
-_hstr_494:
-    byte 83, 101, 116, 116, 105, 110, 103, 115, 0
-_hstr_501:
-    byte 67, 111, 100, 101, 0
-_hstr_508:
-    byte 83, 104, 111, 119, 99, 97, 115, 101, 0
-_hstr_511:
-    byte 77, 117, 108, 116, 105, 116, 97, 115, 107, 105, 110, 103, 0
-_hstr_565:
-    byte 117, 116, 105, 108, 105, 116, 105, 101, 115, 45, 116, 101, 114, 109, 105, 110, 97, 108, 0
-_hstr_572:
-    byte 115, 121, 115, 116, 101, 109, 45, 102, 105, 108, 101, 45, 109, 97, 110, 97, 103, 101, 114, 0
-_hstr_579:
-    byte 112, 114, 101, 102, 101, 114, 101, 110, 99, 101, 115, 45, 115, 121, 115, 116, 101, 109, 0
-_hstr_586:
-    byte 97, 99, 99, 101, 115, 115, 111, 114, 105, 101, 115, 45, 116, 101, 120, 116, 45, 101, 100, 105, 116, 111, 114, 0
-_hstr_593:
-    byte 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 45, 100, 101, 118, 101, 108, 111, 112, 109, 101, 110, 116, 0
-_hstr_596:
-    byte 109, 117, 108, 116, 105, 116, 97, 115, 107, 105, 110, 103, 45, 118, 105, 101, 119, 0
-_hstr_650:
+_hstr_1016:
+    byte 83, 121, 115, 116, 101, 109, 0
+_hstr_1017:
     byte 47, 97, 112, 112, 115, 47, 84, 101, 114, 109, 105, 110, 97, 108, 46, 97, 112, 112, 0
-_hstr_657:
+_hstr_1018:
+    byte 117, 116, 105, 108, 105, 116, 105, 101, 115, 45, 116, 101, 114, 109, 105, 110, 97, 108, 0
+_hstr_1028:
+    byte 70, 105, 108, 101, 115, 0
+_hstr_1029:
+    byte 83, 121, 115, 116, 101, 109, 0
+_hstr_1030:
     byte 47, 97, 112, 112, 115, 47, 70, 105, 108, 101, 115, 46, 97, 112, 112, 0
-_hstr_664:
+_hstr_1031:
+    byte 115, 121, 115, 116, 101, 109, 45, 102, 105, 108, 101, 45, 109, 97, 110, 97, 103, 101, 114, 0
+_hstr_1041:
+    byte 83, 101, 116, 116, 105, 110, 103, 115, 0
+_hstr_1042:
+    byte 83, 121, 115, 116, 101, 109, 0
+_hstr_1043:
     byte 47, 97, 112, 112, 115, 47, 83, 101, 116, 116, 105, 110, 103, 115, 46, 97, 112, 112, 0
-_hstr_671:
+_hstr_1044:
+    byte 112, 114, 101, 102, 101, 114, 101, 110, 99, 101, 115, 45, 115, 121, 115, 116, 101, 109, 0
+_hstr_1054:
+    byte 67, 111, 100, 101, 0
+_hstr_1055:
+    byte 68, 101, 118, 101, 108, 111, 112, 109, 101, 110, 116, 0
+_hstr_1056:
     byte 47, 97, 112, 112, 115, 47, 67, 111, 100, 101, 46, 97, 112, 112, 0
-_hstr_678:
+_hstr_1057:
+    byte 97, 99, 99, 101, 115, 115, 111, 114, 105, 101, 115, 45, 116, 101, 120, 116, 45, 101, 100, 105, 116, 111, 114, 0
+_hstr_1067:
+    byte 83, 104, 111, 119, 99, 97, 115, 101, 0
+_hstr_1068:
+    byte 68, 101, 118, 101, 108, 111, 112, 109, 101, 110, 116, 0
+_hstr_1069:
     byte 47, 97, 112, 112, 115, 47, 83, 104, 111, 119, 99, 97, 115, 101, 46, 97, 112, 112, 0
-_hstr_681:
+_hstr_1070:
+    byte 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 45, 100, 101, 118, 101, 108, 111, 112, 109, 101, 110, 116, 0
+_hstr_1080:
+    byte 77, 117, 108, 116, 105, 116, 97, 115, 107, 105, 110, 103, 0
+_hstr_1081:
+    byte 83, 121, 115, 116, 101, 109, 0
+_hstr_1082:
     byte 0
-_hstr_867:
+_hstr_1083:
+    byte 109, 117, 108, 116, 105, 116, 97, 115, 107, 105, 110, 103, 45, 118, 105, 101, 119, 0
+_hstr_1097:
+    byte 65, 108, 108, 0
+_hstr_1104:
+    byte 65, 99, 99, 101, 115, 115, 111, 114, 105, 101, 115, 0
+_hstr_1111:
+    byte 68, 101, 118, 101, 108, 111, 112, 109, 101, 110, 116, 0
+_hstr_1118:
+    byte 71, 114, 97, 112, 104, 105, 99, 115, 0
+_hstr_1125:
+    byte 73, 110, 116, 101, 114, 110, 101, 116, 0
+_hstr_1128:
+    byte 83, 121, 115, 116, 101, 109, 0
+_hstr_1620:
+    byte 74, 97, 110, 117, 97, 114, 121, 0
+_hstr_1627:
+    byte 70, 101, 98, 114, 117, 97, 114, 121, 0
+_hstr_1634:
+    byte 77, 97, 114, 99, 104, 0
+_hstr_1641:
+    byte 65, 112, 114, 105, 108, 0
+_hstr_1648:
+    byte 77, 97, 121, 0
+_hstr_1655:
+    byte 74, 117, 110, 101, 0
+_hstr_1662:
+    byte 74, 117, 108, 121, 0
+_hstr_1669:
+    byte 65, 117, 103, 117, 115, 116, 0
+_hstr_1676:
+    byte 83, 101, 112, 116, 101, 109, 98, 101, 114, 0
+_hstr_1683:
+    byte 79, 99, 116, 111, 98, 101, 114, 0
+_hstr_1690:
+    byte 78, 111, 118, 101, 109, 98, 101, 114, 0
+_hstr_1693:
+    byte 68, 101, 99, 101, 109, 98, 101, 114, 0
+_hstr_1931:
     byte 68, 101, 99, 32, 56, 32, 32, 0
-_hstr_3354:
+_hstr_2739:
+    byte 77, 117, 108, 116, 105, 116, 97, 115, 107, 105, 110, 103, 0
+_hstr_2740:
+    byte 83, 121, 115, 116, 101, 109, 0
+_hstr_2741:
+    byte 0
+_hstr_2742:
+    byte 109, 117, 108, 116, 105, 116, 97, 115, 107, 105, 110, 103, 45, 118, 105, 101, 119, 0
+_hstr_3205:
+    byte 100, 105, 97, 108, 111, 103, 45, 105, 110, 102, 111, 114, 109, 97, 116, 105, 111, 110, 0
+_hstr_5558:
+    byte 47, 97, 112, 112, 115, 47, 83, 101, 116, 116, 105, 110, 103, 115, 46, 97, 112, 112, 0
+_hstr_5623:
+    byte 47, 97, 112, 112, 115, 47, 83, 101, 116, 116, 105, 110, 103, 115, 46, 97, 112, 112, 0
+_hstr_5921:
+    byte 47, 97, 112, 112, 115, 47, 83, 101, 116, 116, 105, 110, 103, 115, 46, 97, 112, 112, 0
+_hstr_5935:
+    byte 47, 97, 112, 112, 115, 47, 84, 101, 114, 109, 105, 110, 97, 108, 46, 97, 112, 112, 0
+_hstr_5949:
+    byte 47, 97, 112, 112, 115, 47, 70, 105, 108, 101, 115, 46, 97, 112, 112, 0
+_hstr_6964:
+    byte 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 45, 100, 101, 102, 97, 117, 108, 116, 45, 105, 99, 111, 110, 0
+_hstr_7434:
+    byte 118, 105, 101, 119, 45, 103, 114, 105, 100, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_7468:
+    byte 118, 105, 101, 119, 45, 108, 105, 115, 116, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_7553:
     byte 115, 121, 115, 116, 101, 109, 45, 115, 101, 97, 114, 99, 104, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
-_hstr_3430:
+_hstr_7629:
     byte 83, 101, 97, 114, 99, 104, 32, 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 46, 46, 46, 0
-_hstr_3822:
-    byte 68, 97, 114, 107, 32, 83, 116, 121, 108, 101, 0
-_hstr_3978:
-    byte 65, 99, 99, 101, 110, 116, 32, 67, 111, 108, 111, 114, 0
-_hstr_4139:
-    byte 68, 105, 115, 112, 108, 97, 121, 32, 83, 99, 97, 108, 101, 0
-_hstr_4184:
-    byte 49, 48, 48, 37, 0
-_hstr_4191:
-    byte 49, 48, 48, 37, 0
-_hstr_4204:
-    byte 49, 53, 48, 37, 0
-_hstr_4219:
-    byte 50, 48, 48, 37, 0
-_hstr_4436:
-    byte 115, 121, 115, 116, 101, 109, 45, 115, 104, 117, 116, 100, 111, 119, 110, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
-_hstr_4491:
-    byte 83, 104, 117, 116, 32, 68, 111, 119, 110, 46, 46, 46, 0
-_hstr_4695:
-    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 0
-_hstr_4811:
-    byte 110, 101, 116, 119, 111, 114, 107, 45, 119, 105, 114, 101, 100, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
-_hstr_4834:
+_hstr_8747:
+    byte 103, 111, 45, 112, 114, 101, 118, 105, 111, 117, 115, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_8941:
+    byte 103, 111, 45, 110, 101, 120, 116, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_9022:
+    byte 84, 111, 100, 97, 121, 0
+_hstr_9047:
+    byte 83, 117, 77, 111, 84, 117, 87, 101, 84, 104, 70, 114, 83, 97, 0
+_hstr_9426:
+    byte 85, 112, 116, 105, 109, 101, 32, 0
+_hstr_9603:
+    byte 83, 121, 115, 116, 101, 109, 32, 83, 101, 116, 116, 105, 110, 103, 115, 46, 46, 46, 0
+_hstr_9862:
+    byte 87, 105, 114, 101, 100, 32, 69, 116, 104, 101, 114, 110, 101, 116, 0
+_hstr_9989:
+    byte 73, 110, 116, 101, 114, 102, 97, 99, 101, 58, 32, 118, 105, 114, 116, 105, 111, 45, 110, 101, 116, 48, 32, 40, 67, 111, 110, 110, 101, 99, 116, 101, 100, 41, 0
+_hstr_10024:
+    byte 73, 80, 118, 52, 58, 32, 49, 48, 46, 48, 46, 50, 46, 49, 53, 0
+_hstr_10059:
+    byte 71, 97, 116, 101, 119, 97, 121, 58, 32, 49, 48, 46, 48, 46, 50, 46, 50, 0
+_hstr_10070:
+    byte 73, 110, 116, 101, 114, 102, 97, 99, 101, 58, 32, 118, 105, 114, 116, 105, 111, 45, 110, 101, 116, 48, 32, 40, 79, 102, 102, 108, 105, 110, 101, 41, 0
+_hstr_10105:
+    byte 78, 101, 116, 119, 111, 114, 107, 105, 110, 103, 32, 105, 115, 32, 100, 105, 115, 97, 98, 108, 101, 100, 46, 0
+_hstr_10220:
+    byte 112, 114, 101, 102, 101, 114, 101, 110, 99, 101, 115, 45, 115, 121, 115, 116, 101, 109, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_10271:
+    byte 78, 101, 116, 119, 111, 114, 107, 32, 83, 101, 116, 116, 105, 110, 103, 115, 46, 46, 46, 0
+_hstr_10469:
+    byte 68, 111, 32, 78, 111, 116, 32, 68, 105, 115, 116, 117, 114, 98, 0
+_hstr_10578:
     byte 110, 111, 116, 105, 102, 105, 99, 97, 116, 105, 111, 110, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
-_hstr_4857:
+_hstr_10635:
+    byte 78, 111, 32, 78, 111, 116, 105, 102, 105, 99, 97, 116, 105, 111, 110, 115, 0
+_hstr_11044:
+    byte 67, 108, 101, 97, 114, 32, 65, 108, 108, 0
+_hstr_11518:
+    byte 68, 97, 114, 107, 32, 83, 116, 121, 108, 101, 0
+_hstr_11593:
+    byte 65, 99, 99, 101, 110, 116, 32, 67, 111, 108, 111, 114, 0
+_hstr_11754:
+    byte 68, 105, 115, 112, 108, 97, 121, 32, 83, 99, 97, 108, 101, 0
+_hstr_11799:
+    byte 49, 48, 48, 37, 0
+_hstr_11806:
+    byte 49, 48, 48, 37, 0
+_hstr_11819:
+    byte 49, 53, 48, 37, 0
+_hstr_11834:
+    byte 50, 48, 48, 37, 0
+_hstr_11939:
+    byte 119, 101, 97, 116, 104, 101, 114, 45, 99, 108, 101, 97, 114, 45, 110, 105, 103, 104, 116, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_11994:
+    byte 78, 105, 103, 104, 116, 32, 76, 105, 103, 104, 116, 0
+_hstr_12170:
+    byte 115, 121, 115, 116, 101, 109, 45, 115, 104, 117, 116, 100, 111, 119, 110, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_12225:
+    byte 83, 104, 117, 116, 32, 68, 111, 119, 110, 46, 46, 46, 0
+_hstr_12475:
+    byte 67, 104, 97, 110, 103, 101, 32, 87, 97, 108, 108, 112, 97, 112, 101, 114, 46, 46, 46, 0
+_hstr_12489:
+    byte 68, 105, 115, 112, 108, 97, 121, 32, 83, 101, 116, 116, 105, 110, 103, 115, 46, 46, 46, 0
+_hstr_12503:
+    byte 79, 112, 101, 110, 32, 84, 101, 114, 109, 105, 110, 97, 108, 0
+_hstr_12514:
+    byte 79, 112, 101, 110, 32, 70, 105, 108, 101, 115, 0
+_hstr_12761:
+    byte 65, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 115, 0
+_hstr_12933:
+    byte 110, 101, 116, 119, 111, 114, 107, 45, 111, 102, 102, 108, 105, 110, 101, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_12943:
+    byte 110, 101, 116, 119, 111, 114, 107, 45, 119, 105, 114, 101, 100, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_13017:
+    byte 110, 111, 116, 105, 102, 105, 99, 97, 116, 105, 111, 110, 45, 100, 105, 115, 97, 98, 108, 101, 100, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_13027:
+    byte 110, 111, 116, 105, 102, 105, 99, 97, 116, 105, 111, 110, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
+_hstr_13146:
     byte 115, 121, 115, 116, 101, 109, 45, 115, 104, 117, 116, 100, 111, 119, 110, 45, 115, 121, 109, 98, 111, 108, 105, 99, 0
 end
