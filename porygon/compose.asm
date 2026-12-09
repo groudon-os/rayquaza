@@ -508,7 +508,7 @@ region text, align=16
                 a3 = mem64[stack + frame.rgba_sz]
                 addr_stack @a4, frame.pinfo
                 addr_stack @a5, frame.pscr
-                invoke png.png_decode
+                invoke png.decode
                 if r0 == 0 then
                     goto .cleanup
                 end
@@ -838,7 +838,7 @@ region text, align=16
                 a2 := sw
                 a3 := sh
                 a4 := sw
-                invoke blit.blit_surface_init
+                invoke blit.surface_init
 
                 addr @t0, pstate.comp
                 t1:32 = mem32[t0 + pstate.CompositorState.theme]
@@ -1514,7 +1514,7 @@ region text, align=16
                 a2 := cpx
                 a3 := cpx
                 a4 = pstate.CURSOR_MAX_PX
-                invoke blit.blit_surface_init
+                invoke blit.surface_init
 
                 addr_stack @t0, frame.spec
                 addr_stack @a1, frame.entry
@@ -3572,7 +3572,7 @@ region text, align=16
                 a2:32 = mem32[t0 + pstate.CompositorState.screen_w]
                 a3:32 = mem32[t0 + pstate.CompositorState.screen_h]
                 a4:32 = mem32[t0 + pstate.CompositorState.screen_w]
-                invoke blit.blit_surface_init
+                invoke blit.surface_init
 
                 addr_stack @a0, frame.surf
                 a1 := rx
@@ -3581,7 +3581,7 @@ region text, align=16
                 a3 += rw
                 a4 := ry
                 a4 += rh
-                invoke blit.blit_set_clip
+                invoke blit.set_clip
 
                 addr @t0, pstate.comp
                 a0:32 = mem32[t0 + pstate.CompositorState.active_workspace]

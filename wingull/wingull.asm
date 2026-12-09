@@ -670,7 +670,7 @@ region text, exec, align=16
                 a2 := nw
                 a3 := nh
                 a4 := nw
-                invoke blit.blit_surface_init
+                invoke blit.surface_init
 
                 // Populate RenderEnv
                 addr @t0, ren_env

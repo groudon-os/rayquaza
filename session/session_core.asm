@@ -1595,7 +1595,7 @@ parse_desktop_toml:
             a1 := t0
             t0 = mem64[stack + frame.l1]
             a2 := t0
-            invoke toml.toml_init
+            invoke toml.init
             .L37:
             t0 = 1
             if t0 == 0 then
@@ -1605,7 +1605,7 @@ parse_desktop_toml:
             a0 := t0
             addr_stack @t0, frame.l4
             a1 := t0
-            invoke toml.toml_next
+            invoke toml.next
             t0 := r0
             r_s4 := t0
             t0 := r_s4
@@ -4288,7 +4288,7 @@ parse_app_manifest:
             a1 := t0
             t0 := r_s4
             a2 := t0
-            invoke toml.toml_init
+            invoke toml.init
             .L68:
             t0 = 1
             if t0 == 0 then
@@ -4380,7 +4380,7 @@ parse_app_manifest:
             a0 := t0
             addr_stack @t0, frame.l4
             a1 := t0
-            invoke toml.toml_next
+            invoke toml.next
             t0 := r0
             mem64[stack + frame.l8] = t0
             t0 = mem64[stack + frame.l8]

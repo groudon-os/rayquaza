@@ -287,10 +287,10 @@ _math_udiv64:
         end
         local p: toml.TomlParser
         local ev: toml.TomlEvent
-        toml.toml_init(&p, src, len as usize)
+        toml.init(&p, src, len as usize)
 
         while true do
-            local kind: i64 = toml.toml_next(&p, &ev)
+            local kind: i64 = toml.next(&p, &ev)
             if kind == toml.TOML_EOF then
                 break
             elseif kind == toml.TOML_ERR then
@@ -589,7 +589,7 @@ _math_udiv64:
 
         local p: toml.TomlParser
         local ev: toml.TomlEvent
-        toml.toml_init(&p, src, len as usize)
+        toml.init(&p, src, len as usize)
 
         while true do
             // Skip leading whitespace/comments to locate the real start of the next line
@@ -606,7 +606,7 @@ _math_udiv64:
             end
             local line_start: u64 = scan
 
-            local kind: i64 = toml.toml_next(&p, &ev)
+            local kind: i64 = toml.next(&p, &ev)
             if kind == toml.TOML_EOF then
                 break
             elseif kind == toml.TOML_ERR then
