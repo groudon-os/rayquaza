@@ -1337,6 +1337,44 @@ region text, exec, align=16
                     if a2 ~= 0 then
                         a0 := sidx
                         invoke inp.set_focus
+                    else
+                        // Panel / popover released FLAG_KEY_GRAB: return focus to topmost window
+                        addr @t0, pstate.comp
+                        t1:32 = mem32[t0 + pstate.CompositorState.focused_slot]
+                        if t1:32 == sidx:32 then
+                            a0 = 0
+                            a1 = pstate.SLOT_NONE
+                            a2 = 0
+                            a3:32 = mem32[t0 + pstate.CompositorState.active_workspace]
+                            while a0 <u pstate.MAX_SURFACES do
+                                a4 := a0
+                                movi @t1, pstate.SurfaceSlot.SIZE
+                                a4 *= t1
+                                addr @t1, pstate.surfaces
+                                a4 += t1
+                                t1:32 = mem32[a4 + pstate.SurfaceSlot.in_use]
+                                if t1:32 >=u 2 then
+                                    t1:32 = mem32[a4 + pstate.SurfaceSlot.role]
+                                    if t1:32 == proto.ROLE_WINDOW then
+                                        t1:32 = mem32[a4 + pstate.SurfaceSlot.workspace]
+                                        if t1:32 == a3:32 then
+                                            t1:32 = mem32[a4 + pstate.SurfaceSlot.states]
+                                            t1 &= proto.STATE_MINIMIZED
+                                            if t1 == 0 then
+                                                t1:32 = mem32[a4 + pstate.SurfaceSlot.z_order]
+                                                if t1 >=u a2 then
+                                                    a2 := t1
+                                                    a1 := a0
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                                a0 += 1
+                            end
+                            a0 := a1
+                            invoke inp.set_focus
+                        end
                     end
                     a0 := slotp
                     invoke pstate.send_configure

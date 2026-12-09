@@ -1566,16 +1566,6 @@ _gfx_vec_render:
             return ACTION_NONE
         end
 
-        // Super key toggles Applications Launcher
-        if hid_code == HID_LEFT_GUI or hid_code == HID_RIGHT_GUI then
-            if st.popover == POPOVER_LAUNCHER then
-                set_popover(st, POPOVER_NONE, out_act)
-            else
-                set_popover(st, POPOVER_LAUNCHER, out_act)
-            end
-            return out_act.kind
-        end
-
         if st.popover == POPOVER_LAUNCHER then
             local total: i32 = count_filtered_apps(st) as i32
             if hid_code == HID_BACKSPACE then
