@@ -2125,6 +2125,110 @@ region text, exec, align=16
                     invoke pstate.recompute_work_area
                     invoke pstate.mark_full_repaint
 
+                // ---- MSG_SET_SIZE (programmatic ROLE_WINDOW resize: aux = (w_pt << 16) | h_pt) ----
+                elseif kind == proto.MSG_SET_SIZE then
+                    a0:32 = mem32[slotp + pstate.SurfaceSlot.in_use]
+                    if a0:32 >=u 2 then
+                        a0:32 = mem32[slotp + pstate.SurfaceSlot.role]
+                        if a0:32 == proto.ROLE_WINDOW then
+                            a0:32 = mem32[a5 + proto.Header.aux]
+                            a1 := a0
+                            a1 >>= 16
+                            a1 &= 0xFFFF
+                            a2 := a0
+                            a2 &= 0xFFFF
+                            if a1 >u 0 then
+                                if a2 >u 0 then
+                                    t0:32 = mem32[slotp + pstate.SurfaceSlot.min_width]
+                                    if t0 <u 64 then
+                                        t0 = 64
+                                    end
+                                    if a1 <u t0 then
+                                        a1 := t0
+                                    end
+                                    addr @a4, pstate.comp
+                                    t1:32 = mem32[a4 + pstate.CompositorState.work_w]
+                                    if t1 >u 0 then
+                                        if a1 >u t1 then
+                                            a1 := t1
+                                        end
+                                    end
+
+                                    t0:32 = mem32[slotp + pstate.SurfaceSlot.min_height]
+                                    if t0 <u 64 then
+                                        t0 = 64
+                                    end
+                                    if a2 <u t0 then
+                                        a2 := t0
+                                    end
+                                    t1:32 = mem32[a4 + pstate.CompositorState.work_h]
+                                    if t1 >u 0 then
+                                        if a2 >u t1 then
+                                            a2 := t1
+                                        end
+                                    end
+
+                                    t0:32 = mem32[slotp + pstate.SurfaceSlot.states]
+                                    t1 = proto.STATE_MAXIMIZED | proto.STATE_TILED_LEFT | proto.STATE_TILED_RIGHT
+                                    t1 = ~t1
+                                    t0 &= t1
+                                    mem32[slotp + pstate.SurfaceSlot.states] = t0:32
+
+                                    mem32[slotp + pstate.SurfaceSlot.width] = a1:32
+                                    mem32[slotp + pstate.SurfaceSlot.height] = a2:32
+                                    mem32[slotp + pstate.SurfaceSlot.saved_width] = a1:32
+                                    mem32[slotp + pstate.SurfaceSlot.saved_height] = a2:32
+
+                                    a0:32 = mem32[slotp + pstate.SurfaceSlot.x]
+                                    if_arch x86
+                                        movsxd @a0, @a0:32
+                                    elseif_arch aarch64
+                                        sxtw @a0, @a0:32
+                                    end
+                                    a3:32 = mem32[a4 + pstate.CompositorState.work_x]
+                                    t0:32 = mem32[a4 + pstate.CompositorState.work_w]
+                                    t0 += a3
+                                    t1 := a0
+                                    t1 += a1
+                                    if t1 >s t0 then
+                                        a0 := t0
+                                        a0 -= a1
+                                    end
+                                    if a0 <s a3 then
+                                        a0 := a3
+                                    end
+                                    mem32[slotp + pstate.SurfaceSlot.x] = a0:32
+                                    mem32[slotp + pstate.SurfaceSlot.saved_x] = a0:32
+
+                                    a0:32 = mem32[slotp + pstate.SurfaceSlot.y]
+                                    if_arch x86
+                                        movsxd @a0, @a0:32
+                                    elseif_arch aarch64
+                                        sxtw @a0, @a0:32
+                                    end
+                                    a3:32 = mem32[a4 + pstate.CompositorState.work_y]
+                                    t0:32 = mem32[a4 + pstate.CompositorState.work_h]
+                                    t0 += a3
+                                    t1 := a0
+                                    t1 += a2
+                                    if t1 >s t0 then
+                                        a0 := t0
+                                        a0 -= a2
+                                    end
+                                    if a0 <s a3 then
+                                        a0 := a3
+                                    end
+                                    mem32[slotp + pstate.SurfaceSlot.y] = a0:32
+                                    mem32[slotp + pstate.SurfaceSlot.saved_y] = a0:32
+
+                                    a0 := slotp
+                                    invoke pstate.send_configure
+                                    invoke pstate.mark_full_repaint
+                                end
+                            end
+                        end
+                    end
+
                 // ---- MSG_CLOSE ----
                 elseif kind == proto.MSG_CLOSE then
                     addr @a0, str_closed_pfx
