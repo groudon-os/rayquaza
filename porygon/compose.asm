@@ -60,6 +60,14 @@ contract fill_fallback_wallpaper
     stack_net 0
 end
 
+contract load_builtin_wallpaper
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 832
+    stack_net 0
+end
+
 contract load_wallpaper_for_theme
     inputs    none
     outputs   none
@@ -792,15 +800,17 @@ region text, align=16
             ret
         end
 
-    // load_wallpaper_for_theme() — decodes default_light.png / default_dark.png or gradient fallback
+    // load_builtin_wallpaper(which: u32) — 0=default_light.png, 1=default_dark.png, 2=fallback gradient
     align 4
-    load_wallpaper_for_theme:
+    load_builtin_wallpaper:
         do
-            let a0 @ abi.arg0, a1 @ abi.arg1, r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
+            let a0 @ abi.arg0, a1 @ abi.arg1, r0 @ abi.ret0, r1 @ abi.ret1
             frame save abi.lr, align 16
-                addr @t0, pstate.comp
-                t0:32 = mem32[t0 + pstate.CompositorState.theme]
-                if t0:32 == color.THEME_DARK then
+                if a0:32 == 2 then
+                    invoke fill_fallback_wallpaper
+                    goto .done
+                end
+                if a0:32 == 1 then
                     addr @a0, name_wp_dark
                 else
                     addr @a0, name_wp_light
@@ -818,6 +828,21 @@ region text, align=16
             .done:
             end
             ret
+        end
+
+    // load_wallpaper_for_theme() — decodes default_light.png / default_dark.png or gradient fallback
+    align 4
+    load_wallpaper_for_theme:
+        do
+            let a0 @ abi.arg0, t0 @ abi.t0
+            addr @t0, pstate.comp
+            t0:32 = mem32[t0 + pstate.CompositorState.theme]
+            if t0:32 == color.THEME_DARK then
+                a0 = 1
+            else
+                a0 = 0
+            end
+            tail_invoke load_builtin_wallpaper
         end
 
     // load_custom_wallpaper(vmo_h, png_bytes) — maps RO PNG VmObj, decodes to wallpaper_va, unmaps & closes

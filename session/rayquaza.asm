@@ -91,7 +91,7 @@ contract create_bounded_job
 end
 
 contract send_chan_move
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
     stack_max 256
@@ -523,13 +523,13 @@ region text, exec, align=16
             ret
         end
 
-    // send_chan_move(chan_h, bytes_ptr, bytes_len, opt_move_handle) -> ret0 = err
-    // Moves optional capability handle atomically with RIGHT_ALL via GRANT_MOVE;
+    // send_chan_move(chan_h, bytes_ptr, bytes_len, opt_move_handle, rights_mask) -> ret0 = err
+    // Moves optional capability handle atomically with rights_mask via GRANT_MOVE;
     // delegates byte-only sends directly to window.send_raw.
     align 4
     send_chan_move:
         do
-            let chan @ abi.s0, msg_p @ abi.s1, msg_len @ abi.s2, move_h @ abi.s3
+            let chan @ abi.s0, msg_p @ abi.s1, msg_len @ abi.s2, move_h @ abi.s3, rmask @ abi.s4
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
             if a0 == 0 then
@@ -539,11 +539,12 @@ region text, exec, align=16
             if a3 == 0 then
                 tail_invoke window.send_raw
             end
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
                 chan := a0
                 msg_p := a1
                 msg_len := a2
                 move_h := a3
+                rmask := a4
 
                 addr @t0, chan_desc
                 mem64[t0 + ipc.ChanMsgDesc.bytes_ptr] = msg_p
@@ -552,8 +553,7 @@ region text, exec, align=16
                 mem64[t1 + st.HandleGrant.src_handle] = move_h
                 a0 = 0
                 mem32[t1 + st.HandleGrant.dst_slot] = a0:32
-                movi @a0, typ.RIGHT_ALL
-                mem32[t1 + st.HandleGrant.rights_mask] = a0:32
+                mem32[t1 + st.HandleGrant.rights_mask] = rmask:32
                 a0 = st.GRANT_MOVE
                 mem32[t1 + st.HandleGrant.flags] = a0:32
                 a0 = 0
@@ -582,7 +582,7 @@ region text, exec, align=16
     register_porygon_client:
         do
             let end_h @ abi.s0
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
             let t0 @ abi.t0, t1 @ abi.t1
             frame save abi.lr, abi.s0, align 16
                 end_h := a0
@@ -602,6 +602,7 @@ region text, exec, align=16
                 a1 := t0
                 a2 = proto.Header.SIZE
                 a3 := end_h
+                movi @a4, typ.RIGHT_ALL
                 invoke send_chan_move
             end
             ret
@@ -2458,7 +2459,7 @@ region text, exec, align=16
     handle_shell_client_channel:
         do
             let chan @ abi.s0, sidx @ abi.s1, blen @ abi.s2, kind @ abi.s3, rxh @ abi.s4
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
             if a0 == 0 then
                 ret
@@ -2550,12 +2551,13 @@ region text, exec, align=16
                     end
 
                 when proto.SHELL_SET_WALLPAPER then
-                    // Forward wallpaper update + RO PNG VmObj handle to Porygon
+                    // Forward wallpaper update + RO PNG VmObj handle to Porygon (strict least-privilege)
                     addr @t0, sst
                     a0 = mem64[t0 + SessionState.porygon_ctl]
                     addr @a1, rx_msg_buf
                     a2 := blen
                     a3 := rxh
+                    movi @a4, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT
                     invoke send_chan_move
                     if r0 == err.OK then
                         rxh = 0             // handle moved to Porygon!

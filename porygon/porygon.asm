@@ -686,6 +686,11 @@ region text, exec, align=16
                         a0 := rxh
                         invoke comp.load_custom_wallpaper
                         rxh = 0
+                    else
+                        addr @t0, rx_msg_buf
+                        a0:32 = mem32[t0 + proto.Header.aux]
+                        invoke comp.load_builtin_wallpaper
+                        invoke pstate.mark_full_repaint
                     end
 
                 when proto.SHELL_SET_PREFS then
