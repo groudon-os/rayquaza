@@ -460,7 +460,7 @@ _math_udiv64:
 
     export function format_desktop_toml(cfg: *const DesktopConfig, dst: *u8, cap: u64): u64
         local pos: u64 = 0
-        pos = append_str(dst, cap, pos, "# /settings/desktop.toml\ntheme = \"", 35)
+        pos = append_str(dst, cap, pos, "# /settings/desktop.toml\ntheme = \"", 34)
         if cfg.theme == (color.THEME_DARK as u32) then
             pos = append_str(dst, cap, pos, "dark", 4)
         else

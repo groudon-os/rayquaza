@@ -1202,7 +1202,7 @@ region text, exec, align=16
                 movi @a1, HANDLE_GFS_ROOT
                 addr @a2, str_settings_dir
                 a3 = 8
-                movi @a4, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
+                movi @a4, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
                 a5 = 0
                 invoke usys.u_syscall5
                 if r1 ~= err.OK then
@@ -1258,7 +1258,7 @@ region text, exec, align=16
                     movi @a1, HANDLE_GFS_ROOT
                     addr @a2, str_settings_dir
                     a3 = 8
-                    movi @a4, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
+                    movi @a4, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
                     a5 = 0
                     invoke usys.u_syscall5
                     if r1 ~= err.OK then

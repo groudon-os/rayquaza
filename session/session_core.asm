@@ -2797,7 +2797,7 @@ format_desktop_toml:
             a2 := t0
             addr.near @t0, _hstr_1900
             a3 := t0
-            t0 = 35
+            t0 = 34
             a4 := t0
             invoke append_str
             t0 := r0
