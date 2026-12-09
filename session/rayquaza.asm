@@ -9,7 +9,7 @@
 //     - Spawns porygon.gex, wingull.gex, pelipper.gex, and optional Terminal.app in isolated child Jobs
 //     - Loads & persists /settings/desktop.toml via std/toml.asm (zero custom config parsers!)
 //     - Launches /apps/*.app GRD1 bundles (both runtime="gex" and isolated runtime="kahlua" on shared milotic.gex)
-//       with strict least-privilege capability slots (Slots 3..6 + explicit app.toml Slot 7 grants only)
+//       with strict least-privilege capability slots (Slots 3..6 + explicit app.toml Slot 7 & Slot 8 grants only)
 //     - Handles SHELL_POWER_OFF by killing session child Jobs cleanly and sending "power off" to overseer.gex
 //
 // Pre-Wired Handles (from overseer.gex):
@@ -17,7 +17,7 @@
 //   Slot 3:    HANDLE_DISPLAY      (DEV_KIND_DISPLAY)
 //   Slot 4:    HANDLE_INPUT        (optional DEV_KIND_INPUT)
 //   Slot 5:    HANDLE_INITRD       (RO initrd GRD1 VmObj)
-//   Slot 6:    HANDLE_GFS_ROOT     (optional GFS root Dir handle)
+//   Slot 6:    HANDLE_GFS_ROOT     (optional Storage Protocol v1 ChannelEnd to storage.gex)
 //   Slot 7:    HANDLE_SHELL_IO     (optional ByteStream console bridge for Terminal.app)
 //   Slot 8:    HANDLE_OVERSEER_CTL (ChannelEnd to overseer.gex — ONLY for "power off")
 //   Slot 9:    HANDLE_SERIAL       (optional serial log ByteStream)
@@ -27,7 +27,6 @@ import "l0/mm_types.asm" as mm
 import "l0/syspage.asm" as spg
 import "l0/sys_types.asm" as st
 import "l0/ipc_types.asm" as ipc
-import "l0/dev_types.asm" as devt
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
 import "std/mem.asm" as mem
@@ -36,6 +35,7 @@ import "std/abi/gex.asm" as gex_abi
 import "std/toml.asm" as toml
 import "user/lib/system_calls.asm" as usys
 import "user/lib/grd1.asm" as grd1
+import "user/gfs/protocol/storage_protocol.asm" as sproto
 import "user/lib/storage.asm" as storage
 import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
@@ -126,7 +126,7 @@ contract load_gfs_file_vmo
     inputs    abi.arg0, abi.arg1
     outputs   abi.ret0, abi.ret1
     clobbers  abi.volatile_gp, flags
-    stack_max 192
+    stack_max 6656
     stack_net 0
 end
 
@@ -150,7 +150,7 @@ contract discover_and_push_app_catalog
     inputs    none
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
-    stack_max 768
+    stack_max 7168
     stack_net 0
 end
 
@@ -158,7 +158,7 @@ contract load_desktop_toml
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 640
+    stack_max 7168
     stack_net 0
 end
 
@@ -166,7 +166,7 @@ contract persist_desktop_toml
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 512
+    stack_max 7680
     stack_net 0
 end
 
@@ -222,7 +222,7 @@ contract launch_app_bundle
     inputs    abi.arg0, abi.arg1
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
-    stack_max 1024
+    stack_max 7168
     stack_net 0
 end
 
@@ -246,7 +246,7 @@ contract handle_shell_client_channel
     inputs    abi.arg0, abi.arg1
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 1280
+    stack_max 8192
     stack_net 0
 end
 
@@ -254,7 +254,7 @@ contract probe_optional_handles
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 128
+    stack_max 1536
     stack_net 0
 end
 
@@ -349,7 +349,6 @@ region rodata, alloc, align=8
     str_core_icons:     byte "core_icons.gvp", 0
     str_app_toml:       byte "app.toml", 0
     str_settings_dir:   byte "settings", 0
-    str_desktop_toml:   byte "desktop.toml", 0
     str_desktop_path:   byte "settings/desktop.toml", 0
     str_apps_dir:       byte "apps", 0
     str_onboarding_app: byte "/apps/Onboarding.app", 0
@@ -379,13 +378,11 @@ region bss, write, nobits, align=16
     chan_ends:      reserve u64[2]
     chan_desc:      reserve u8[ipc.ChanMsgDesc.SIZE]
     chan_grant:     reserve u8[st.HandleGrant.SIZE]
-    fstat_buf:      reserve u8[devt.FileStat.SIZE]
-    txop_buf:       reserve u8[devt.FsTxOp.SIZE]
     toml_out_buf:   reserve u8[512]
 
-    dir_entries_buf: reserve u8[32 * devt.DirEntry.SIZE]
+    dir_entries_buf: reserve u8[3840]
     catalog_buf:    reserve u8[ipc.CHAN_MAX_MSG_BYTES]
-    app_scan_path:  reserve u8[64]
+    app_scan_path:  reserve u8[256]
 
     rel_path_buf:   reserve u8[64]
     base_name_buf:  reserve u8[48]
@@ -743,7 +740,7 @@ region text, exec, align=16
     align 4
     load_gfs_file_vmo:
         do
-            let fh @ abi.s0, fsz @ abi.s1
+            let fsz @ abi.s0
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0
             addr @t0, sst
@@ -753,57 +750,50 @@ region text, exec, align=16
                 r1 = 0
                 ret
             end
-            frame save abi.lr, abi.s0, abi.s1, align 16
-                fh = 0
+            frame save abi.lr, abi.s0, locals(info: u8[sproto.ObjectInfo.SIZE], vmo_h: u64), align 16
                 fsz = 0
-                a2 := a0
-                a3 := a1
-                a0 = sc.SYS_FILE_OPEN
-                movi @a1, HANDLE_GFS_ROOT
-                a4 = typ.RIGHT_READ | typ.RIGHT_INSPECT
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    goto .fail
-                end
-                fh := r0
+                t0 = 0
+                mem64[stack + frame.vmo_h] = t0
 
-                a0 = sc.SYS_FILE_STAT
-                a1 := fh
-                addr @a2, fstat_buf
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
+                a3 := a0
+                a4 := a1
+                movi @a0, HANDLE_GFS_ROOT
+                addr @a1, sst
+                a1 += SessionState.fs_port_h
+                a2 = 0
+                addr_stack @a5, frame.info
+                invoke storage.open_path
+                if r0 ~= err.OK then
                     goto .fail
                 end
-                addr @t0, fstat_buf
-                fsz = mem64[t0 + devt.FileStat.size_bytes]
+
+                addr_stack @t0, frame.info
+                a2 = mem16[t0 + sproto.ObjectInfo.kind]
+                if a2 ~= sproto.OBJECT_KIND_FILE then
+                    goto .fail
+                end
+                fsz = mem64[t0 + sproto.ObjectInfo.size_bytes]
                 if fsz == 0 then
                     goto .fail
                 end
+                a2 = mem64[t0 + sproto.ObjectInfo.object_id]
 
-                a0 = sc.SYS_FILE_AS_VMO
-                a1 := fh
-                a2 = 0
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
+                movi @a0, HANDLE_GFS_ROOT
+                addr @a1, sst
+                a1 += SessionState.fs_port_h
+                addr_stack @a3, frame.vmo_h
+                invoke storage.map_file_as_memory
+                if r0 ~= err.OK then
                     goto .fail
                 end
-                t0 := r0                    // save vmo handle before writing a0 (x0 on aapcs64)
-                a0 := fh
-                fh := t0
-                invoke close_if_nonzero
-                r0 := fh
+
+                r0 = mem64[stack + frame.vmo_h]
+                if r0 == 0 then
+                    goto .fail
+                end
                 r1 := fsz
                 goto .done
             .fail:
-                a0 := fh
-                invoke close_if_nonzero
                 r0 = 0
                 r1 = 0
             .done:
@@ -885,17 +875,18 @@ region text, exec, align=16
         end
 
     // discover_and_push_app_catalog() -> ret0 = has_onboarding_app (0 or 1)
-    // Scans GFS /apps/*.app, parses app.toml via std/toml.asm, builds SHELL_APP_CATALOG (up to 24 entries),
+    // Scans GFS /apps/*.app via Storage Protocol v1 (arbitrary-length names & unlimited pages),
+    // parses app.toml via std/toml.asm, builds SHELL_APP_CATALOG (up to 24 entries),
     // falls back to built-in core entries if diskless, and pushes to both Wingull and Pelipper.
     align 4
     discover_and_push_app_catalog:
         do
-            let adir @ abi.s0, dcnt @ abi.s1, idx @ abi.s2, ecnt @ abi.s3, has_onb @ abi.s4, bvmo @ abi.s5
+            let apps_id @ abi.s0, dcnt @ abi.s1, off @ abi.s2, ecnt @ abi.s3, has_onb @ abi.s4, bvmo @ abi.s5
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bva: u64, btot: u64, bmlen: u64, plen: u64, nlen: u64, nptr: u64), align 16
-                adir = 0
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bva: u64, btot: u64, bmlen: u64, plen: u64, nlen: u64, nptr: u64, next_off: u64, cursor: u8[sproto.DirectoryCursor.SIZE], dir_info: u8[sproto.ObjectInfo.SIZE]), align 16
+                apps_id = 0
                 dcnt = 0
                 ecnt = 0
                 has_onb = 0
@@ -906,56 +897,89 @@ region text, exec, align=16
                     goto .finish_catalog
                 end
 
-                // Open /apps directory on GFS
-                a0 = sc.SYS_DIR_OPEN
-                movi @a1, HANDLE_GFS_ROOT
-                addr @a2, str_apps_dir
-                a3 = 4
-                movi @a4, typ.RIGHT_READ | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
-                a5 = 0
-                invoke usys.u_syscall5
+                // Open /apps directory on storage.gex
+                movi @a0, HANDLE_GFS_ROOT
+                addr @a1, sst
+                a1 += SessionState.fs_port_h
+                a2 = 0
+                addr @a3, str_apps_dir
+                a4 = 4
+                addr_stack @a5, frame.dir_info
+                invoke storage.open_path
+                if r0 ~= err.OK then
+                    goto .finish_catalog
+                end
+                addr_stack @t0, frame.dir_info
+                t1 = mem16[t0 + sproto.ObjectInfo.kind]
+                if t1 ~= sproto.OBJECT_KIND_DIRECTORY then
+                    goto .finish_catalog
+                end
+                apps_id = mem64[t0 + sproto.ObjectInfo.object_id]
+
+                addr_stack @t0, frame.cursor
+                t1 = 0
+                mem64[t0 + sproto.DirectoryCursor.primary] = t1
+                mem64[t0 + sproto.DirectoryCursor.secondary] = t1
+
+            .list_page:
+                if ecnt >=u 24 then
+                    goto .finish_catalog
+                end
+
+                movi @a0, HANDLE_GFS_ROOT
+                addr @a1, sst
+                a1 += SessionState.fs_port_h
+                a2 := apps_id
+                addr_stack @a3, frame.cursor
+                addr @a4, dir_entries_buf
+                movi @a5, 3824
+                invoke storage.list_directory
                 if r1 ~= err.OK then
                     goto .finish_catalog
                 end
-                adir := r0
-
-                a0 = sc.SYS_DIR_LIST
-                a1 := adir
-                addr @a2, dir_entries_buf
-                movi @a3, 32 * devt.DirEntry.SIZE
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 == err.OK then
-                    dcnt := r0
-                    if dcnt >u 32 then
-                        dcnt = 32
-                    end
+                if r0 == 0 then
+                    goto .finish_catalog
                 end
-                a0 := adir
-                invoke close_if_nonzero
-                adir = 0
-
-                idx = 0
-                while idx <u dcnt do
+                dcnt := r0                  // bytes_written in this page
+                off = 0
+                while off <u dcnt do
                     if ecnt >=u 24 then
+                        goto .finish_catalog
+                    end
+                    t0 := dcnt
+                    t0 -= off
+                    if t0 <u sproto.DirectoryListEntry.SIZE then
                         break
                     end
-                    t0 := idx
-                    t0 <<= 6                    // * 64 (DirEntry.SIZE)
                     addr @t1, dir_entries_buf
-                    t0 += t1
+                    t1 += off
+                    a1:32 = mem32[t1 + sproto.DirectoryListEntry.inline_name_bytes]
+                    // 8-byte-aligned packed entry stride: DirectoryListEntry.SIZE + align_up_8(inline_name_bytes)
+                    a2 := a1
+                    a2 += 7
+                    a2 >>= 3
+                    a2 <<= 3
+                    a2 += sproto.DirectoryListEntry.SIZE
+                    if a2 >u t0 then
+                        break
+                    end
+                    a2 += off
+                    mem64[stack + frame.next_off] = a2
 
-                    t1 = mem16[t0 + devt.DirEntry.kind]
-                    if t1 ~= devt.GFS_INO_FILE then
+                    t0 = mem16[t1 + sproto.DirectoryListEntry.kind]
+                    if t0 ~= sproto.OBJECT_KIND_FILE then
                         goto .next_ent
                     end
-                    a1 = mem8[t0 + devt.DirEntry.name_len]
+                    t0 = mem16[t1 + sproto.DirectoryListEntry.flags]
+                    t0 &= sproto.LIST_ENTRY_FLAG_NAME_TRUNCATED
+                    if t0 ~= 0 then
+                        goto .next_ent
+                    end
                     if a1 == 0 then
                         goto .next_ent
                     end
-                    a0 := t0
-                    a0 += devt.DirEntry.name
+                    a0 := t1
+                    a0 += sproto.DirectoryListEntry.SIZE
                     mem64[stack + frame.nptr] = a0
                     mem64[stack + frame.nlen] = a1
 
@@ -972,7 +996,11 @@ region text, exec, align=16
                         has_onb = 1
                     end
 
-                    // Build relative path "apps/<name>" into app_scan_path
+                    // Build relative path "apps/<name>" into app_scan_path (256 B cap)
+                    a2 = mem64[stack + frame.nlen]
+                    if a2 >u 250 then
+                        goto .next_ent
+                    end
                     addr @t0, app_scan_path
                     t1 = 97                     // 'a'
                     mem8[t0 + 0] = t1
@@ -986,10 +1014,6 @@ region text, exec, align=16
                     a0 := t0
                     a0 += 5
                     a1 = mem64[stack + frame.nptr]
-                    a2 = mem64[stack + frame.nlen]
-                    if a2 >u 42 then
-                        a2 = 42
-                    end
                     t1 := a2
                     t1 += 5
                     mem64[stack + frame.plen] = t1
@@ -1001,6 +1025,7 @@ region text, exec, align=16
 
                     // Open bundle VMO, map GRD1, find & parse app.toml
                     addr @a0, app_scan_path
+                    a1 = mem64[stack + frame.plen]
                     invoke load_gfs_file_vmo
                     if r0 == 0 then
                         goto .next_ent
@@ -1064,7 +1089,16 @@ region text, exec, align=16
                     invoke rt.free_vmo
 
                 .next_ent:
-                    idx += 1
+                    off = mem64[stack + frame.next_off]
+                end
+
+                // Continue paging until DirectoryCursor is exhausted (primary == 0 and secondary == 0)
+                addr_stack @t0, frame.cursor
+                t1 = mem64[t0 + sproto.DirectoryCursor.primary]
+                t0 = mem64[t0 + sproto.DirectoryCursor.secondary]
+                t1 |= t0
+                if t1 ~= 0 then
+                    goto .list_page
                 end
 
             .finish_catalog:
@@ -1162,11 +1196,11 @@ region text, exec, align=16
             ret
         end
 
-    // persist_desktop_toml() — atomically writes /settings/desktop.toml to GFS when mounted
+    // persist_desktop_toml() — atomically writes /settings/desktop.toml via Storage Protocol v1 when mounted
     align 4
     persist_desktop_toml:
         do
-            let sdir @ abi.s0, tx @ abi.s1, tlen @ abi.s2
+            let tlen @ abi.s0
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
@@ -1176,10 +1210,7 @@ region text, exec, align=16
                 ret
             end
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
-                sdir = 0
-                tx = 0
-
+            frame save abi.lr, abi.s0, locals(dir_info: u8[sproto.ObjectInfo.SIZE]), align 16
                 // Format TOML text via core.format_desktop_toml
                 addr @a0, desktop_cfg
                 addr @a1, toml_out_buf
@@ -1191,158 +1222,46 @@ region text, exec, align=16
                 tlen := r0
 
                 // 1. Ensure /settings directory exists
-                a0 = sc.SYS_DIR_OPEN
-                movi @a1, HANDLE_GFS_ROOT
-                addr @a2, str_settings_dir
-                a3 = 8
-                movi @a4, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    // Create /settings directory in a CoW transaction
-                    a0 = sc.SYS_FS_TX_BEGIN
-                    movi @a1, HANDLE_GFS_ROOT
-                    a2 = 0
-                    a3 = 0
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                    if r1 ~= err.OK then
-                        goto .done
-                    end
-                    tx := r0
-
-                    addr @a0, txop_buf
-                    a1 = devt.FsTxOp.SIZE
-                    invoke mem.zero
-                    addr @t0, txop_buf
-                    t1 = devt.FS_TX_OP_CREATE_DIR
-                    mem32[t0 + devt.FsTxOp.opcode] = t1:32
-                    addr @t1, str_settings_dir
-                    mem64[t0 + devt.FsTxOp.path_ptr] = t1
-                    t1 = 8
-                    mem32[t0 + devt.FsTxOp.path_len] = t1:32
-
-                    a0 = sc.SYS_FS_TX_STAGE
-                    movi @a1, HANDLE_GFS_ROOT
-                    a2 := tx
-                    addr @a3, txop_buf
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                    if r1 ~= err.OK then
-                        a0 = sc.SYS_FS_TX_ABORT
-                        movi @a1, HANDLE_GFS_ROOT
-                        a2 := tx
-                        a3 = 0
-                        a4 = 0
-                        a5 = 0
-                        invoke usys.u_syscall5
-                        goto .done
-                    end
-                    addr @a0, sst
-                    a0 += SessionState.fs_port_h
-                    movi @a1, HANDLE_GFS_ROOT
-                    a2 := tx
-                    invoke storage.tx_commit_wait
-                    if r0 ~= err.OK then
-                        goto .done
-                    end
-
-                    a0 = sc.SYS_DIR_OPEN
-                    movi @a1, HANDLE_GFS_ROOT
-                    addr @a2, str_settings_dir
-                    a3 = 8
-                    movi @a4, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
-                    a5 = 0
-                    invoke usys.u_syscall5
-                    if r1 ~= err.OK then
-                        goto .done
-                    end
-                end
-                sdir := r0
-
-                // 2. Atomic CoW create/overwrite of desktop.toml inside settings/
-                a0 = sc.SYS_FS_TX_BEGIN
-                a1 := sdir
+                movi @a0, HANDLE_GFS_ROOT
+                addr @a1, sst
+                a1 += SessionState.fs_port_h
                 a2 = 0
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    goto .close_dir
-                end
-                tx := r0
-
-                addr @a0, txop_buf
-                a1 = devt.FsTxOp.SIZE
-                invoke mem.zero
-                addr @t0, txop_buf
-                t1 = devt.FS_TX_OP_CREATE_FILE
-                mem32[t0 + devt.FsTxOp.opcode] = t1:32
-                addr @t1, str_desktop_toml
-                mem64[t0 + devt.FsTxOp.path_ptr] = t1
-                t1 = 12
-                mem32[t0 + devt.FsTxOp.path_len] = t1:32
-
-                a0 = sc.SYS_FS_TX_STAGE
-                a1 := sdir
-                a2 := tx
-                addr @a3, txop_buf
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    t0 = err.ERR_EXISTS
-                    if r1 ~= t0 then
-                        goto .abort_tx
+                addr @a3, str_settings_dir
+                a4 = 8
+                addr_stack @a5, frame.dir_info
+                invoke storage.open_path
+                if r0 ~= err.OK then
+                    movi @a0, HANDLE_GFS_ROOT
+                    addr @a1, sst
+                    a1 += SessionState.fs_port_h
+                    a2 = 0
+                    a3 = sproto.OBJECT_KIND_DIRECTORY
+                    addr @a4, str_settings_dir
+                    a5 = 8
+                    invoke storage.create_object
+                    if r1 ~= err.OK then
+                        movi @t0, err.ERR_EXISTS
+                        if r1 ~= t0 then
+                            goto .done
+                        end
+                    end
+                else
+                    addr_stack @t0, frame.dir_info
+                    t1 = mem16[t0 + sproto.ObjectInfo.kind]
+                    if t1 ~= sproto.OBJECT_KIND_DIRECTORY then
+                        goto .done
                     end
                 end
 
-                addr @a0, txop_buf
-                a1 = devt.FsTxOp.SIZE
-                invoke mem.zero
-                addr @t0, txop_buf
-                t1 = devt.FS_TX_OP_WRITE_EXTENT
-                mem32[t0 + devt.FsTxOp.opcode] = t1:32
-                addr @t1, str_desktop_toml
-                mem64[t0 + devt.FsTxOp.path_ptr] = t1
-                t1 = 12
-                mem32[t0 + devt.FsTxOp.path_len] = t1:32
-                addr @t1, toml_out_buf
-                mem64[t0 + devt.FsTxOp.data_ptr] = t1
-                mem32[t0 + devt.FsTxOp.data_len] = tlen:32
-
-                a0 = sc.SYS_FS_TX_STAGE
-                a1 := sdir
-                a2 := tx
-                addr @a3, txop_buf
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    goto .abort_tx
-                end
-
-                addr @a0, sst
-                a0 += SessionState.fs_port_h
-                a1 := sdir
-                a2 := tx
-                invoke storage.tx_commit_wait
-                goto .close_dir
-
-            .abort_tx:
-                a0 = sc.SYS_FS_TX_ABORT
-                a1 := sdir
-                a2 := tx
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-            .close_dir:
-                a0 := sdir
-                invoke close_if_nonzero
+                // 2. Atomically create/overwrite settings/desktop.toml via MVCC transaction
+                movi @a0, HANDLE_GFS_ROOT
+                addr @a1, sst
+                a1 += SessionState.fs_port_h
+                addr @a2, str_desktop_path
+                a3 = 21
+                addr @a4, toml_out_buf
+                a5 := tlen
+                invoke storage.write_path_atomic
             .done:
             end
             ret
@@ -1884,7 +1803,7 @@ region text, exec, align=16
     // launch_app_bundle(path_ptr, path_len) -> ret0 = 1 ok, 0 fail
     // Loads .app GRD1 bundle (GFS /apps/<Name>.app or initrd fallback), parses app.toml via std/toml.asm,
     // spawns either main.gex (runtime="gex") OR a fresh independent Proc+Job from shared RO milotic.gex
-    // (runtime="kahlua"), granting ONLY Slots 3..6 + explicit app.toml Slot 7 capability!
+    // (runtime="kahlua"), granting ONLY Slots 3..6 + explicit app.toml Slot 7 & canonical Slot 8 capabilities!
     align 4
     launch_app_bundle:
         do
@@ -1892,7 +1811,7 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rel_len: u64, base_len: u64, b_total: u64, own_exec: u64, gcnt: u64, opt_ch: u64, opt_slot: u64), align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rel_len: u64, base_len: u64, b_total: u64, own_exec: u64, gcnt: u64, opt_ch: u64, opt_slot: u64, storage_ch: u64), align 16
                 bundle_vmo = 0
                 bundle_va = 0
                 bundle_mlen = 0
@@ -1902,6 +1821,7 @@ region text, exec, align=16
                 t0 = 0
                 mem64[stack + frame.own_exec] = t0
                 mem64[stack + frame.opt_ch] = t0
+                mem64[stack + frame.storage_ch] = t0
 
                 // 1. Validate & normalize path -> rel_path_buf ("apps/Showcase.app") + base_name_buf ("Showcase.app")
                 addr @a2, rel_path_buf
@@ -2146,7 +2066,7 @@ region text, exec, align=16
                         t0 = mem64[stack + frame.gcnt]
                         t0 += 1
                         mem64[stack + frame.gcnt] = t0
-                        goto .grants_ready
+                        goto .check_storage
                     end
                 end
 
@@ -2186,6 +2106,8 @@ region text, exec, align=16
                     end
                 end
 
+            .check_storage:
+                // Approved canonical Slot 8 (HANDLE_STORAGE): fresh derived ChannelEnd per app (GRANT_MOVE)
                 addr @t0, manifest_buf
                 t1:32 = mem32[t0 + core.AppManifest.permissions]
                 t1 &= core.PERM_STORAGE_FOLDER
@@ -2193,24 +2115,30 @@ region text, exec, align=16
                     addr @t0, sst
                     t0:32 = mem32[t0 + SessionState.has_gfs]
                     if t0:32 ~= 0 then
-                        a0 = mem64[stack + frame.gcnt]
-                        movi @t0, st.HandleGrant.SIZE
-                        a0 *= t0
-                        addr @t0, grants_buf
-                        a0 += t0
-                        movi @a1, HANDLE_GFS_ROOT
-                        t0 = mem64[stack + frame.opt_ch]
-                        if t0 ~= 0 then
-                            a2 = 8
-                        else
-                            a2 = 7
-                        end
+                        movi @a0, HANDLE_GFS_ROOT
+                        addr @a1, sst
+                        a1 += SessionState.fs_port_h
+                        a2 = 1
                         movi @a3, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
-                        a4 = 0
-                        invoke fill_grant
-                        t0 = mem64[stack + frame.gcnt]
-                        t0 += 1
-                        mem64[stack + frame.gcnt] = t0
+                        invoke storage.derive_root
+                        if r1 == err.OK then
+                            if r0 ~= 0 then
+                                mem64[stack + frame.storage_ch] = r0
+                                a0 = mem64[stack + frame.gcnt]
+                                movi @t0, st.HandleGrant.SIZE
+                                a0 *= t0
+                                addr @t0, grants_buf
+                                a0 += t0
+                                a1 = mem64[stack + frame.storage_ch]
+                                a2 = 8
+                                movi @a3, typ.RIGHT_ALL
+                                a4 = st.GRANT_MOVE
+                                invoke fill_grant
+                                t0 = mem64[stack + frame.gcnt]
+                                t0 += 1
+                                mem64[stack + frame.gcnt] = t0
+                            end
+                        end
                     end
                 end
 
@@ -2228,6 +2156,7 @@ region text, exec, align=16
                 bundle_vmo = 0
                 t0 = 0
                 mem64[stack + frame.opt_ch] = t0
+                mem64[stack + frame.storage_ch] = t0
 
                 a1 := r0
                 a0 := jh
@@ -2244,6 +2173,8 @@ region text, exec, align=16
             .fail:
                 addr @a0, str_launch_fail
                 invoke log_cstr
+                a0 = mem64[stack + frame.storage_ch]
+                invoke close_if_nonzero
                 a0 = mem64[stack + frame.opt_ch]
                 if a0 ~= 0 then
                     invoke close_if_nonzero
@@ -2587,7 +2518,7 @@ region text, exec, align=16
         do
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
-            frame save abi.lr, align 16
+            frame save abi.lr, locals(vol_info: u8[sproto.VolumeInfo.SIZE]), align 16
                 // Slot 4: HANDLE_INPUT (OBJ_DEVICE)
                 a0 = sc.SYS_HANDLE_INSPECT
                 movi @a1, HANDLE_INPUT
@@ -2605,7 +2536,7 @@ region text, exec, align=16
                     end
                 end
 
-                // Slot 6: HANDLE_GFS_ROOT (OBJ_DIR)
+                // Slot 6: HANDLE_GFS_ROOT (OBJ_CHANNEL_END to storage.gex; verify via get_volume_info)
                 a0 = sc.SYS_HANDLE_INSPECT
                 movi @a1, HANDLE_GFS_ROOT
                 a2 = 0
@@ -2615,10 +2546,17 @@ region text, exec, align=16
                 invoke usys.u_syscall5
                 if r1 == err.OK then
                     r0 &= 0xFFFF
-                    if r0 == typ.OBJ_DIR then
-                        addr @t0, sst
-                        t1 = 1
-                        mem32[t0 + SessionState.has_gfs] = t1:32
+                    if r0 == typ.OBJ_CHANNEL_END then
+                        movi @a0, HANDLE_GFS_ROOT
+                        addr @a1, sst
+                        a1 += SessionState.fs_port_h
+                        addr_stack @a2, frame.vol_info
+                        invoke storage.get_volume_info
+                        if r0 == err.OK then
+                            addr @t0, sst
+                            t1 = 1
+                            mem32[t0 + SessionState.has_gfs] = t1:32
+                        end
                     end
                 end
 
