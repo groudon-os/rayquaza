@@ -967,12 +967,15 @@ region text, exec, align=16
                     if blen <u proto.OpenRequest.SIZE then
                         goto .drop_rx_h
                     end
-                    addr @t0, pstate.comp
-                    a0:32 = mem32[t0 + pstate.CompositorState.next_surface_id]
-                    a1 := a0
-                    a1 += 1
-                    mem32[t0 + pstate.CompositorState.next_surface_id] = a1:32
-                    mem32[slotp + pstate.SurfaceSlot.surface_id] = a0:32
+                    a2:32 = mem32[slotp + pstate.SurfaceSlot.in_use]
+                    if a2:32 <u 2 then
+                        addr @t0, pstate.comp
+                        a0:32 = mem32[t0 + pstate.CompositorState.next_surface_id]
+                        a1 := a0
+                        a1 += 1
+                        mem32[t0 + pstate.CompositorState.next_surface_id] = a1:32
+                        mem32[slotp + pstate.SurfaceSlot.surface_id] = a0:32
+                    end
 
                     a1:32 = mem32[a5 + proto.OpenRequest.role]
                     if a1 == 0 then
@@ -1211,6 +1214,36 @@ region text, exec, align=16
                         end
                         mem32[slotp + pstate.SurfaceSlot.y] = a1:32
                     elseif a1:32 == proto.ROLE_DIALOG then
+                        // Compute bottom dock clearance (DOCK_CLEARANCE_PT if an ANCHOR_BOTTOM panel exists)
+                        a2 = 0                              // dock_clear
+                        a3 = 0
+                        while a3 <u pstate.MAX_SURFACES do
+                            a0 := a3
+                            invoke pstate.slot_ptr
+                            t0:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
+                            if t0:32 >=u 2 then
+                                t0:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                                if t0:32 == proto.ROLE_PANEL then
+                                    t0:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
+                                    if t0:32 == proto.ANCHOR_BOTTOM then
+                                        a2 = pstate.DOCK_CLEARANCE_PT
+                                        break
+                                    end
+                                end
+                            end
+                            a3 += 1
+                        end
+                        mem64[stack + frame.old_vmo] = a2   // dock_clear
+                        addr @t0, pstate.comp
+                        a0:32 = mem32[t0 + pstate.CompositorState.screen_h]
+                        a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
+                        invoke math.px_to_pt
+                        a2 = mem64[stack + frame.old_vmo]
+                        if r0 >u a2 then
+                            r0 -= a2
+                        end
+                        mem64[stack + frame.old_va] = r0    // max_bottom = log_scr_h - dock_clear
+
                         // ROLE_DIALOG: center over parent_id (or work area if parentless) & inherit parent workspace
                         a0:32 = mem32[slotp + pstate.SurfaceSlot.parent_id]
                         a4 = 0
@@ -1244,22 +1277,17 @@ region text, exec, align=16
                             a3 -= t1
                             a3 >>>= 1
                             a1 += a3
-                            // Clamp gently inside work area
-                            addr @a4, pstate.comp
-                            a2:32 = mem32[a4 + pstate.CompositorState.work_x]
-                            if a0 <s a2 then
-                                a0 := a2
-                            end
-                            a2:32 = mem32[a4 + pstate.CompositorState.work_y]
-                            if a1 <s a2 then
-                                a1 := a2
-                            end
                         else
                             addr @t0, pstate.comp
                             a0:32 = mem32[t0 + pstate.CompositorState.work_x]
                             a1:32 = mem32[t0 + pstate.CompositorState.work_y]
                             a2:32 = mem32[t0 + pstate.CompositorState.work_w]
-                            a3:32 = mem32[t0 + pstate.CompositorState.work_h]
+                            a3 = mem64[stack + frame.old_va]
+                            if a3 >s a1 then
+                                a3 -= a1
+                            else
+                                a3:32 = mem32[t0 + pstate.CompositorState.work_h]
+                            end
                             t0:32 = mem32[slotp + pstate.SurfaceSlot.width]
                             t1:32 = mem32[slotp + pstate.SurfaceSlot.height]
                             if a2 >u t0 then
@@ -1273,17 +1301,80 @@ region text, exec, align=16
                                 a1 += a3
                             end
                         end
+                        // Clamp inside work area with bottom dock clearance
+                        addr @a4, pstate.comp
+                        a2:32 = mem32[a4 + pstate.CompositorState.work_x]
+                        a3:32 = mem32[a4 + pstate.CompositorState.work_w]
+                        a3 += a2
+                        t0:32 = mem32[slotp + pstate.SurfaceSlot.width]
+                        t1 := a0
+                        t1 += t0
+                        if t1 >s a3 then
+                            a0 := a3
+                            a0 -= t0
+                        end
+                        if a0 <s a2 then
+                            a0 := a2
+                        end
+                        a3 = mem64[stack + frame.old_va]
+                        t1:32 = mem32[slotp + pstate.SurfaceSlot.height]
+                        t0 := a1
+                        t0 += t1
+                        if t0 >s a3 then
+                            a1 := a3
+                            a1 -= t1
+                        end
+                        a2:32 = mem32[a4 + pstate.CompositorState.work_y]
+                        a2 += 4
+                        if a1 <s a2 then
+                            a1 := a2
+                        end
                         mem32[slotp + pstate.SurfaceSlot.x] = a0:32
                         mem32[slotp + pstate.SurfaceSlot.y] = a1:32
                         mem32[slotp + pstate.SurfaceSlot.saved_x] = a0:32
                         mem32[slotp + pstate.SurfaceSlot.saved_y] = a1:32
                     else
-                        // ROLE_WINDOW: center in work area with gentle cascade
+                        // ROLE_WINDOW: reserve bottom dock clearance (DOCK_CLEARANCE_PT when ANCHOR_BOTTOM panel exists)
+                        a2 = 0                              // dock_clear
+                        a3 = 0
+                        while a3 <u pstate.MAX_SURFACES do
+                            a0 := a3
+                            invoke pstate.slot_ptr
+                            t0:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
+                            if t0:32 >=u 2 then
+                                t0:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                                if t0:32 == proto.ROLE_PANEL then
+                                    t0:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
+                                    if t0:32 == proto.ANCHOR_BOTTOM then
+                                        a2 = pstate.DOCK_CLEARANCE_PT
+                                        break
+                                    end
+                                end
+                            end
+                            a3 += 1
+                        end
+                        mem64[stack + frame.old_vmo] = a2   // dock_clear
+                        addr @t0, pstate.comp
+                        a0:32 = mem32[t0 + pstate.CompositorState.screen_h]
+                        a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
+                        invoke math.px_to_pt
+                        a2 = mem64[stack + frame.old_vmo]
+                        if r0 >u a2 then
+                            r0 -= a2
+                        end
+                        mem64[stack + frame.old_va] = r0    // max_bottom = log_scr_h - dock_clear
+
+                        // Center in work area (above dock clearance) with gentle cascade
                         addr @t0, pstate.comp
                         a0:32 = mem32[t0 + pstate.CompositorState.work_x]
                         a1:32 = mem32[t0 + pstate.CompositorState.work_y]
                         a2:32 = mem32[t0 + pstate.CompositorState.work_w]
-                        a3:32 = mem32[t0 + pstate.CompositorState.work_h]
+                        a3 = mem64[stack + frame.old_va]
+                        if a3 >s a1 then
+                            a3 -= a1
+                        else
+                            a3:32 = mem32[t0 + pstate.CompositorState.work_h]
+                        end
                         t0:32 = mem32[slotp + pstate.SurfaceSlot.width]
                         t1:32 = mem32[slotp + pstate.SurfaceSlot.height]
                         if a2 >u t0 then
@@ -1304,6 +1395,43 @@ region text, exec, align=16
                         a4 *= t0
                         a0 += a4
                         a1 += a4
+
+                        // Clamp so window bottom NEVER overlaps Pelipper dock & top stays below Wingull!
+                        addr @a4, pstate.comp
+                        a2:32 = mem32[a4 + pstate.CompositorState.work_x]
+                        a3:32 = mem32[a4 + pstate.CompositorState.work_w]
+                        a3 += a2
+                        t0:32 = mem32[slotp + pstate.SurfaceSlot.width]
+                        t1 := a0
+                        t1 += t0
+                        if t1 >s a3 then
+                            a0 := a3
+                            a0 -= t0
+                        end
+                        if a0 <s a2 then
+                            a0 := a2
+                        end
+                        a3 = mem64[stack + frame.old_va]
+                        t1:32 = mem32[slotp + pstate.SurfaceSlot.height]
+                        t0 := a1
+                        t0 += t1
+                        if t0 >s a3 then
+                            a1 := a3
+                            a1 -= t1
+                        end
+                        t0 = mem64[stack + frame.old_vmo]
+                        if t0 ~= 0 then
+                            a2:32 = mem32[a4 + pstate.CompositorState.work_y]
+                            a2 += 4
+                            if a1 <s a2 then
+                                a1 := a2
+                            end
+                        else
+                            a2:32 = mem32[a4 + pstate.CompositorState.work_y]
+                            if a1 <s a2 then
+                                a1 := a2
+                            end
+                        end
                         mem32[slotp + pstate.SurfaceSlot.x] = a0:32
                         mem32[slotp + pstate.SurfaceSlot.y] = a1:32
                         mem32[slotp + pstate.SurfaceSlot.saved_x] = a0:32
@@ -1693,7 +1821,7 @@ region text, exec, align=16
                         goto .bad_move
                     end
 
-                    // If maximized/tiled, restore saved size around cursor before starting drag
+                    // If maximized/tiled, restore saved size & anchor horizontally centered under pointer X
                     a2:32 = mem32[slotp + pstate.SurfaceSlot.states]
                     a3 := a2
                     movi @t1, proto.STATE_MAXIMIZED | proto.STATE_TILED_LEFT | proto.STATE_TILED_RIGHT
@@ -1702,6 +1830,47 @@ region text, exec, align=16
                         a0 := sidx
                         a1 = proto.REQUEST_RESTORE
                         invoke inp.apply_window_state
+
+                        addr @t0, pstate.comp
+                        a0:32 = mem32[t0 + pstate.CompositorState.pointer_px_x]
+                        a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
+                        invoke math.px_to_pt
+                        mem64[stack + frame.old_vmo] = r0       // ptr_lx
+
+                        addr @t0, pstate.comp
+                        a0:32 = mem32[t0 + pstate.CompositorState.pointer_px_y]
+                        a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
+                        invoke math.px_to_pt
+                        a1 := r0                                // ptr_ly
+                        a0 = mem64[stack + frame.old_vmo]       // ptr_lx
+
+                        t0:32 = mem32[slotp + pstate.SurfaceSlot.width]
+                        t1 := t0
+                        t1 >>= 1
+                        a0 -= t1                                // new_x = ptr_lx - saved_w / 2
+
+                        addr @a4, pstate.comp
+                        a2:32 = mem32[a4 + pstate.CompositorState.work_x]
+                        a3:32 = mem32[a4 + pstate.CompositorState.work_w]
+                        a3 += a2
+                        a3 -= t0
+                        if a0 >s a3 then
+                            a0 := a3
+                        end
+                        if a0 <s a2 then
+                            a0 := a2
+                        end
+
+                        a1 -= 18                                // keep pointer centered on HeaderBar
+                        a2:32 = mem32[a4 + pstate.CompositorState.work_y]
+                        if a1 <s a2 then
+                            a1 := a2
+                        end
+
+                        mem32[slotp + pstate.SurfaceSlot.x] = a0:32
+                        mem32[slotp + pstate.SurfaceSlot.y] = a1:32
+                        mem32[slotp + pstate.SurfaceSlot.saved_x] = a0:32
+                        mem32[slotp + pstate.SurfaceSlot.saved_y] = a1:32
                     end
 
                     addr @t0, pstate.comp

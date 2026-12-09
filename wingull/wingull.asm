@@ -828,9 +828,25 @@ region text, exec, align=16
                         a1:32 = mem32[t0 + proto.PointerEvent.kind]
                         a2:32 = mem32[t0 + proto.PointerEvent.x_q8]
                         a3:32 = mem32[t0 + proto.PointerEvent.y_q8]
-                        a4:32 = mem32[t0 + proto.PointerEvent.button]
+                        if a1:32 == proto.POINTER_SCROLL then
+                            a4:32 = mem32[t0 + proto.PointerEvent.scroll_y]
+                        else
+                            a4:32 = mem32[t0 + proto.PointerEvent.button]
+                        end
                         addr @a5, act_buf
                         invoke core.on_pointer
+                        if r0 ~= core.ACTION_NONE then
+                            addr @a0, act_buf
+                            invoke dispatch_action
+                        end
+                    end
+
+                elseif kind == proto.EVENT_FOCUS then
+                    a1:32 = mem32[t0 + proto.Header.aux]
+                    if a1:32 == 0 then
+                        addr @a0, pstate
+                        addr @a1, act_buf
+                        invoke core.on_dismiss
                         if r0 ~= core.ACTION_NONE then
                             addr @a0, act_buf
                             invoke dispatch_action

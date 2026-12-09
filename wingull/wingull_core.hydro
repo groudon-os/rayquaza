@@ -18,6 +18,7 @@ import "std/gfx/blit.asm" as blit
 import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surf
+import "user/lib/gfx/blur_shadow.asm" as effects
 import "user/lib/gfx/font.asm" as font
 import "user/lib/gfx/vector.asm" as vec
 import "user/lib/rayquaza/protocol.asm" as proto
@@ -29,6 +30,7 @@ extern "asm" function _gfx_udiv64(num: u64, den: u64): u64
 extern "asm" function _gfx_accent_shade(accent_id: u32, shade_idx: u32): u32
 extern "asm" function _gfx_draw_rounded(s: *blit.BlitSurface, spec: *surf.RoundedBoxSpec)
 extern "asm" function _gfx_draw_bordered(s: *blit.BlitSurface, spec: *surf.RoundedBoxSpec)
+extern "asm" function _gfx_draw_shadow(s: *blit.BlitSurface, spec: *effects.ShadowSpec)
 extern "asm" function _gfx_line_metrics(svc: *font.Service, face: u32, ppem_q6: u32, out_m: *font.LineMetrics): u64
 extern "asm" function _gfx_measure_text(svc: *font.Service, params: *font.DrawParams, ptr: *const u8, len: u64): i32
 extern "asm" function _gfx_draw_text(svc: *font.Service, s: *blit.BlitSurface, params: *font.DrawParams, ptr: *const u8, len: u64): i32
@@ -72,6 +74,12 @@ contract _gfx_draw_bordered
     clobbers  abi.volatile_gp, flags
     stack_net 0
 end
+contract _gfx_draw_shadow
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
 contract _gfx_line_metrics
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
     outputs   abi.ret0
@@ -109,12 +117,12 @@ end
 // ============================================================================
 
 export const BAR_HEIGHT_PT: u32      = 28
-export const LAUNCHER_HEIGHT_PT: u32 = 432
-export const CALENDAR_HEIGHT_PT: u32 = 360
-export const NETWORK_HEIGHT_PT: u32  = 224
-export const NOTIF_HEIGHT_PT: u32    = 314
-export const QUICK_HEIGHT_PT: u32    = 288
-export const TOAST_HEIGHT_PT: u32    = 112
+export const LAUNCHER_HEIGHT_PT: u32 = 446
+export const CALENDAR_HEIGHT_PT: u32 = 402
+export const NETWORK_HEIGHT_PT: u32  = 238
+export const NOTIF_HEIGHT_PT: u32    = 328
+export const QUICK_HEIGHT_PT: u32    = 304
+export const TOAST_HEIGHT_PT: u32    = 124
 
 export const POPOVER_NONE: u32         = 0
 export const POPOVER_LAUNCHER: u32     = 1
@@ -142,6 +150,7 @@ const ZONE_BAR_QUICK: i32        = 5
 
 const ZONE_VIEW_GRID: i32        = 10
 const ZONE_VIEW_LIST: i32        = 11
+const ZONE_SEARCH_CLEAR: i32     = 12
 const ZONE_CAT_BASE: i32         = 20    // 20..25 (6 categories)
 const ZONE_PAGE_BASE: i32        = 30    // 30..32 (up to 3 pages)
 const ZONE_APP_BASE: i32         = 100   // 100..123 (up to 24 catalog apps)
@@ -161,28 +170,30 @@ const ZONE_TOAST_CARD: i32       = 202
 
 const ZONE_QUICK_DARK: i32       = 210
 const ZONE_ACCENT_BASE: i32      = 220   // 220..227 (8 Aqua accents)
-const ZONE_SCALE_BASE: i32       = 230   // 230..232 (100%, 150%, 200%)
+const ZONE_SCALE_BASE: i32       = 230   // 230..233 (100%, 125%, 150%, 200%)
 const ZONE_QUICK_NIGHT: i32      = 235
 const ZONE_QUICK_SHUTDOWN: i32   = 240
 
 const ZONE_DMENU_BASE: i32       = 250   // 250..253 (4 desktop context items)
 
 const LAUNCHER_X: i32         = 8
-const LAUNCHER_Y: i32         = 32
-const LAUNCHER_W: i32         = 456
-const LAUNCHER_H: i32         = 392
+const LAUNCHER_Y: i32         = 34
+const LAUNCHER_W: i32         = 560
+const LAUNCHER_H: i32         = 388
+const GRID_PER_PAGE: u32      = 15
+const CAT_VIS_ROWS: i32       = 8
 
 const CAL_W: i32              = 300
-const CAL_H: i32              = 316
-const CAL_Y: i32              = 32
+const CAL_H: i32              = 344
+const CAL_Y: i32              = 34
 
 const NET_W: i32              = 272
 const NET_H: i32              = 180
-const NET_Y: i32              = 32
+const NET_Y: i32              = 34
 
 const NOTIF_W: i32            = 300
 const NOTIF_H: i32            = 270
-const NOTIF_Y: i32            = 32
+const NOTIF_Y: i32            = 34
 
 const QUICK_W: i32            = 268
 const QUICK_H: i32            = 248
@@ -263,6 +274,7 @@ export struct PanelState
     launcher_cat:     u32       // 0..5 selected category
     launcher_page:    u32       // 0..2 grid page
     selected_idx:     i32       // keyboard selected index in filtered list
+    cat_scroll:       i32       // vertical scroll offset in Category View
     search_len:       u32
     cal_year:         u32
     cal_month:        u32       // 1..12
@@ -355,6 +367,11 @@ align 4
 _gfx_draw_bordered:
     do
         tail_invoke surf.draw_bordered_box
+    end
+align 4
+_gfx_draw_shadow:
+    do
+        tail_invoke effects.draw_elevation_shadow
     end
 align 4
 _gfx_line_metrics:
@@ -743,6 +760,7 @@ _gfx_vec_render:
         st.launcher_cat = 0
         st.launcher_page = 0
         st.selected_idx = 0
+        st.cat_scroll = 0
         st.search_len = 0
         st.search_buf[0] = 0
         st.cal_year = 2026
@@ -838,6 +856,7 @@ _gfx_vec_render:
             st.catalog_count = out_n
             st.selected_idx = 0
             st.launcher_page = 0
+            st.cat_scroll = 0
             st.dirty = 1
         end
     end
@@ -1048,26 +1067,29 @@ _gfx_vec_render:
             local lx: i32 = x - LAUNCHER_X
             local ly: i32 = y - LAUNCHER_Y
 
-            // View switcher segmented buttons at (14, 12), 2 x 30x28
+            // View switcher segmented buttons at (14, 12), 2 x 30x28 + search-clear `x` button
             if ly >= 12 and ly < 40 then
                 if lx >= 14 and lx < 44 then return ZONE_VIEW_GRID end
                 if lx >= 44 and lx < 74 then return ZONE_VIEW_LIST end
+                if st.search_len > 0 and lx >= (LAUNCHER_W - 40) and lx < (LAUNCHER_W - 14) then
+                    return ZONE_SEARCH_CLEAR
+                end
             end
 
             if st.launcher_view == 0 then
-                // Grid view: 3x3 cells starting at (16, 54), cell pitch 142 x 106
+                // Grid view: 3x5 cells (15/page) starting at (14, 54), cell pitch 107 x 102
                 local vis: u32 = 0
-                local page_start: u32 = st.launcher_page * 9
+                local page_start: u32 = st.launcher_page * GRID_PER_PAGE
                 local i: u32 = 0
                 while i < st.catalog_count do
                     if app_matches_filter(st, i) then
-                        if vis >= page_start and vis < (page_start + 9) then
+                        if vis >= page_start and vis < (page_start + GRID_PER_PAGE) then
                             local slot: u32 = vis - page_start
-                            local row: i32 = _gfx_udiv64(slot as u64, 3) as i32
-                            local col: i32 = (slot as i32) - row * 3
-                            local tx: i32 = 16 + col * 142
-                            local ty: i32 = 54 + row * 106
-                            if lx >= tx and lx < (tx + 136) and ly >= ty and ly < (ty + 98) then
+                            local row: i32 = _gfx_udiv64(slot as u64, 5) as i32
+                            local col: i32 = (slot as i32) - row * 5
+                            local tx: i32 = 14 + col * 107
+                            local ty: i32 = 54 + row * 102
+                            if lx >= tx and lx < (tx + 104) and ly >= ty and ly < (ty + 96) then
                                 return ZONE_APP_BASE + (i as i32)
                             end
                         end
@@ -1075,9 +1097,9 @@ _gfx_vec_render:
                     end
                     i += 1
                 end
-                // Pagination dots at bottom when > 9 apps
-                if vis > 9 and ly >= 368 and ly < 390 then
-                    local pages: u32 = (_gfx_udiv64((vis + 8) as u64, 9)) as u32
+                // Pagination dots at bottom when > 15 apps
+                if vis > GRID_PER_PAGE and ly >= 362 and ly < 386 then
+                    local pages: u32 = (_gfx_udiv64((vis + GRID_PER_PAGE - 1) as u64, GRID_PER_PAGE as u64)) as u32
                     if pages > 3 then pages = 3 end
                     local px0: i32 = (LAUNCHER_W - (pages as i32) * 20) >> 1
                     local pi: u32 = 0
@@ -1090,19 +1112,22 @@ _gfx_vec_render:
                     end
                 end
             else
-                // Category view: left sidebar (14..128) + right app list (138..442)
+                // Category view: left sidebar (14..128) + right scrolled app list (138..LAUNCHER_W-16)
                 if lx >= 14 and lx < 128 and ly >= 54 then
                     local ci: i32 = _gfx_udiv64((ly - 54) as u64, 34) as i32
                     if ci >= 0 and ci < (CAT_COUNT as i32) then
                         return ZONE_CAT_BASE + ci
                     end
                 end
-                if lx >= 138 and lx < (LAUNCHER_W - 14) and ly >= 54 then
-                    local row: i32 = _gfx_udiv64((ly - 54) as u64, 44) as i32
-                    if row >= 0 and row < 7 then
-                        local idx: i32 = nth_filtered_app(st, row as u32)
-                        if idx >= 0 then
-                            return ZONE_APP_BASE + idx
+                if lx >= 138 and lx < (LAUNCHER_W - 14) and ly >= 54 and ly < (54 + CAT_VIS_ROWS * 40) then
+                    local row: i32 = _gfx_udiv64((ly - 54) as u64, 40) as i32
+                    if row >= 0 and row < CAT_VIS_ROWS then
+                        local target: i32 = st.cat_scroll + row
+                        if target >= 0 then
+                            local idx: i32 = nth_filtered_app(st, target as u32)
+                            if idx >= 0 then
+                                return ZONE_APP_BASE + idx
+                            end
                         end
                     end
                 end
@@ -1138,8 +1163,8 @@ _gfx_vec_render:
                     end
                 end
             end
-            // Footer System Settings link
-            if ly >= 272 and ly < 306 and lx >= 136 and lx < (CAL_W - 14) then
+            // Footer System Settings link (below "No Events on This Day" row)
+            if ly >= 298 and ly < 336 and lx >= 136 and lx < (CAL_W - 14) then
                 return ZONE_CAL_SETTINGS
             end
             return ZONE_NONE
@@ -1203,12 +1228,12 @@ _gfx_vec_render:
                     ai += 1
                 end
             end
-            // Row 3 (Scale segmented pills 100% / 150% / 200%): ly in [128..158)
+            // Row 3 (Scale segmented pills 100% / 125% / 150% / 200%): ly in [128..158)
             if ly >= 128 and ly < 158 then
                 local si: i32 = 0
-                while si < 3 do
-                    local sx: i32 = 16 + si * 80
-                    if lx >= sx and lx < (sx + 74) then
+                while si < 4 do
+                    local sx: i32 = 16 + si * 60
+                    if lx >= sx and lx < (sx + 56) then
                         return ZONE_SCALE_BASE + si
                     end
                     si += 1
@@ -1253,6 +1278,7 @@ _gfx_vec_render:
             st.search_buf[0] = 0
             st.selected_idx = 0
             st.launcher_page = 0
+            st.cat_scroll = 0
             act.panel_h = LAUNCHER_HEIGHT_PT
             act.key_grab = 1
         elseif mode == POPOVER_CALENDAR then
@@ -1266,11 +1292,20 @@ _gfx_vec_render:
             act.key_grab = 1
         elseif mode == POPOVER_QUICK then
             act.panel_h = QUICK_HEIGHT_PT
-            act.key_grab = 0
+            act.key_grab = 1
         else
             act.panel_h = BAR_HEIGHT_PT
             act.key_grab = 0
         end
+    end
+
+    export function on_dismiss(st: *PanelState, out_act: *Action): u32
+        clear_action(out_act)
+        if st.popover ~= POPOVER_NONE then
+            set_popover(st, POPOVER_NONE, out_act)
+            return out_act.kind
+        end
+        return ACTION_NONE
     end
 
     function zone_to_popover(z: i32): u32
@@ -1322,6 +1357,27 @@ _gfx_vec_render:
             if st.hover_zone ~= ZONE_NONE then
                 st.hover_zone = ZONE_NONE
                 st.dirty = 1
+            end
+            return ACTION_NONE
+        end
+
+        // Mouse wheel scrolling in Category View (scroll_y passed via `button` arg)
+        if kind == proto.POINTER_SCROLL then
+            if st.popover == POPOVER_LAUNCHER and st.launcher_view == 1 then
+                local total: i32 = count_filtered_apps(st) as i32
+                local max_scr: i32 = total - CAT_VIS_ROWS
+                if max_scr < 0 then max_scr = 0 end
+                local dy: i32 = button as i32
+                local ns: i32 = st.cat_scroll
+                if dy < 0 then
+                    if ns > 0 then ns -= 1 end
+                elseif dy > 0 then
+                    if ns < max_scr then ns += 1 end
+                end
+                if ns ~= st.cat_scroll then
+                    st.cat_scroll = ns
+                    st.dirty = 1
+                end
             end
             return ACTION_NONE
         end
@@ -1382,16 +1438,27 @@ _gfx_vec_render:
                 return ACTION_RESIZE_PANEL
             end
 
-            // Launcher view switcher
+            // Launcher view switcher & search-clear `x`
             if pz == ZONE_VIEW_GRID then
                 st.launcher_view = 0
                 st.selected_idx = 0
+                st.cat_scroll = 0
                 st.dirty = 1
                 return ACTION_NONE
             end
             if pz == ZONE_VIEW_LIST then
                 st.launcher_view = 1
                 st.selected_idx = 0
+                st.cat_scroll = 0
+                st.dirty = 1
+                return ACTION_NONE
+            end
+            if pz == ZONE_SEARCH_CLEAR then
+                st.search_len = 0
+                st.search_buf[0] = 0
+                st.selected_idx = 0
+                st.launcher_page = 0
+                st.cat_scroll = 0
                 st.dirty = 1
                 return ACTION_NONE
             end
@@ -1400,6 +1467,7 @@ _gfx_vec_render:
             if pz >= ZONE_CAT_BASE and pz < (ZONE_CAT_BASE + (CAT_COUNT as i32)) then
                 st.launcher_cat = (pz - ZONE_CAT_BASE) as u32
                 st.selected_idx = 0
+                st.cat_scroll = 0
                 st.dirty = 1
                 return ACTION_NONE
             end
@@ -1502,11 +1570,13 @@ _gfx_vec_render:
                 return out_act.kind
             end
 
-            if pz >= ZONE_SCALE_BASE and pz < (ZONE_SCALE_BASE + 3) then
+            if pz >= ZONE_SCALE_BASE and pz < (ZONE_SCALE_BASE + 4) then
                 local si: i32 = pz - ZONE_SCALE_BASE
                 if si == 0 then
                     st.scale_q16 = 65536        // 100%
                 elseif si == 1 then
+                    st.scale_q16 = 81920        // 125%
+                elseif si == 2 then
                     st.scale_q16 = 98304        // 150%
                 else
                     st.scale_q16 = 131072       // 200%
@@ -1574,6 +1644,7 @@ _gfx_vec_render:
                     st.search_buf[st.search_len] = 0
                     st.selected_idx = 0
                     st.launcher_page = 0
+                    st.cat_scroll = 0
                     st.dirty = 1
                 end
                 return ACTION_NONE
@@ -1582,7 +1653,7 @@ _gfx_vec_render:
                 if total > 0 then
                     local step: i32 = 1
                     if st.launcher_view == 0 and (hid_code == HID_DOWN or hid_code == HID_UP) then
-                        step = 3
+                        step = 5
                     end
                     local sel: i32 = st.selected_idx
                     if hid_code == HID_RIGHT or hid_code == HID_DOWN then
@@ -1594,7 +1665,13 @@ _gfx_vec_render:
                     end
                     st.selected_idx = sel
                     if st.launcher_view == 0 then
-                        st.launcher_page = _gfx_udiv64(sel as u64, 9) as u32
+                        st.launcher_page = _gfx_udiv64(sel as u64, GRID_PER_PAGE as u64) as u32
+                    else
+                        if sel < st.cat_scroll then
+                            st.cat_scroll = sel
+                        elseif sel >= (st.cat_scroll + CAT_VIS_ROWS) then
+                            st.cat_scroll = sel - CAT_VIS_ROWS + 1
+                        end
                     end
                     st.dirty = 1
                 end
@@ -1618,6 +1695,7 @@ _gfx_vec_render:
                     st.search_buf[st.search_len] = 0
                     st.selected_idx = 0
                     st.launcher_page = 0
+                    st.cat_scroll = 0
                     st.dirty = 1
                 end
             end
@@ -1667,6 +1745,122 @@ _gfx_vec_render:
         spec.border_color = border_c
         spec.highlight_color = hi_c
         _gfx_draw_bordered(s, &spec)
+    end
+
+    function put_px_blend(s: *blit.BlitSurface, x: i32, y: i32, argb: u32)
+        if x < 0 or y < 0 or x >= (s.width as i32) or y >= (s.height as i32) then return end
+        local idx: u64 = ((y as u64) * (s.stride_px as u64)) + (x as u64)
+        local pixels: *u32 = s.pixels as *u32
+        local a: u32 = (argb >> 24) & 0xFF
+        if a >= 250 then
+            pixels[idx] = argb
+            return
+        end
+        if a == 0 then return end
+        local dst: u32 = pixels[idx]
+        local da: u32 = (dst >> 24) & 0xFF
+        if da == 0 then
+            pixels[idx] = argb
+            return
+        end
+        local ia: u32 = 255 - a
+        local oa: u32 = a + ((da * ia + 128) >> 8)
+        if oa > 255 then oa = 255 end
+        local sr: u32 = (argb >> 16) & 0xFF
+        local sg: u32 = (argb >> 8) & 0xFF
+        local sb: u32 = argb & 0xFF
+        local dr: u32 = (dst >> 16) & 0xFF
+        local dg: u32 = (dst >> 8) & 0xFF
+        local db: u32 = dst & 0xFF
+        local rr: u32 = (sr * a + dr * ia + 128) >> 8
+        local rg: u32 = (sg * a + dg * ia + 128) >> 8
+        local rb: u32 = (sb * a + db * ia + 128) >> 8
+        pixels[idx] = (oa << 24) | (rr << 16) | (rg << 8) | rb
+    end
+
+    // Crisp upward triangular popover arrow caret (14x7 pt scaled) with matching 1px border & seamless base
+    function draw_up_caret(s: *blit.BlitSurface, cx_px: i32, base_y_px: i32, h_px: i32, fill_c: u32, border_c: u32)
+        if h_px <= 0 then return end
+        local tip_y: i32 = base_y_px - h_px
+        // Top border tip pixel
+        put_px_blend(s, cx_px, tip_y - 1, border_c)
+        local row: i32 = 0
+        while row < h_px do
+            local y: i32 = tip_y + row
+            local hw: i32 = row
+            put_px_blend(s, cx_px - hw - 1, y, border_c)
+            put_px_blend(s, cx_px + hw + 1, y, border_c)
+            local x: i32 = cx_px - hw
+            while x <= (cx_px + hw) do
+                put_px_blend(s, x, y, fill_c)
+                x += 1
+            end
+            row += 1
+        end
+        // Erase the card's top 1px border & 1px inner highlight directly under the caret base for a seamless join
+        local seam_hw: i32 = h_px - 1
+        if seam_hw > 0 then
+            local x: i32 = cx_px - seam_hw
+            while x <= (cx_px + seam_hw) do
+                put_px_blend(s, x, base_y_px, fill_c)
+                put_px_blend(s, x, base_y_px + 1, fill_c)
+                x += 1
+            end
+        end
+    end
+
+    // Shared Pantheon popover container: soft multi-step drop shadow + rounded card + upward arrow caret
+    function draw_popover_card(st: *const PanelState, env: *const RenderEnv, x_pt: i32, y_pt: i32, size_packed: u64, caret_x_pt: i32)
+        local w_pt: i32 = ((size_packed >> 32) & 0xFFFFFFFF) as i32
+        local h_pt: i32 = (size_packed & 0xFFFFFFFF) as i32
+        local q: u32 = st.scale_q16
+        local is_dark: bool = (st.theme == (color.THEME_DARK as u32))
+        local s: *blit.BlitSurface = env.surface
+        local bg: u32 = 0xFAF7F7F7
+        local border_c: u32 = 0x38000000
+        local hi_c: u32 = 0xB8FFFFFF
+        local sh_alpha: u32 = 92
+        if is_dark then
+            bg = 0xFA2C2C2C
+            border_c = 0x70000000
+            hi_c = 0x20FFFFFF
+            sh_alpha = 124
+        end
+
+        local x_px: i32 = sc(x_pt, q)
+        local y_px: i32 = sc(y_pt, q)
+        local w_px: i32 = sc1(w_pt, q)
+        local h_px: i32 = sc1(h_pt, q)
+        local rad_px: i32 = sc1(8, q)
+
+        // 1. Soft elevation drop shadow beneath popover card
+        local sh: effects.ShadowSpec
+        sh.x = x_px
+        sh.y = y_px
+        sh.width = w_px
+        sh.height = h_px
+        sh.corner_radius = rad_px
+        sh.offset_y = sc1(5, q)
+        sh.spread = sc1(12, q)
+        sh.alpha = sh_alpha
+        _gfx_draw_shadow(s, &sh)
+
+        // 2. Rounded popover card
+        local r: BoxRect
+        set_rect(&r, x_px, y_px, w_px, h_px)
+        draw_card(s, &r, rad_px, bg, border_c, hi_c)
+
+        // 3. Crisp upward triangular arrow caret centered under clicked indicator
+        if caret_x_pt > 0 then
+            local cx_pt: i32 = caret_x_pt
+            if cx_pt < (x_pt + 16) then cx_pt = x_pt + 16 end
+            if cx_pt > (x_pt + w_pt - 16) then cx_pt = x_pt + w_pt - 16 end
+            draw_up_caret(s, sc(cx_pt, q), y_px, sc1(7, q), bg, border_c)
+        end
+    end
+
+    function pack_wh(w: i32, h: i32): u64
+        return (((w as u64) & 0xFFFFFFFF) << 32) | ((h as u64) & 0xFFFFFFFF)
     end
 
     function draw_grad_rect(s: *blit.BlitSurface, r: *const BoxRect, top_c: u32, bot_c: u32)
@@ -1806,11 +2000,8 @@ _gfx_vec_render:
         local ts: TextStyle
         ts.scale_q16 = q
 
-        // Card container + top caret indicator
-        set_rect(&r, sc(LAUNCHER_X + 36, q), sc(LAUNCHER_Y - 4, q), sc1(12, q), sc1(6, q))
-        fill_box(env.surface, &r, sc1(2, q), bg)
-        set_rect(&r, sc(LAUNCHER_X, q), sc(LAUNCHER_Y, q), sc1(LAUNCHER_W, q), sc1(LAUNCHER_H, q))
-        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+        // Card container with soft drop shadow & upward triangular arrow caret under "Applications"
+        draw_popover_card(st, env, LAUNCHER_X, LAUNCHER_Y, pack_wh(LAUNCHER_W, LAUNCHER_H), 56)
 
         // Top row: Grid | Category segmented ModeButtons
         local vx: i32 = LAUNCHER_X + 14
@@ -1843,23 +2034,40 @@ _gfx_vec_render:
         set_rect(&r, sx + sc(8, q), sy + sc(6, q), sc1(16, q), sc1(16, q))
         draw_icon(env, &r, "system-search-symbolic", 22, fg_muted)
 
-        set_rect(&r, sx + sc(28, q), sy, sw - sc(34, q), sh)
+        local text_w: i32 = sw - sc(34, q)
+        if st.search_len > 0 then
+            text_w = sw - sc(58, q)
+        end
+        set_rect(&r, sx + sc(28, q), sy, text_w, sh)
         ts.face = font.FACE_SANS_REGULAR as u32
         ts.size_pt = 13
         ts.flags = 0
         if st.search_len > 0 then
             ts.fg = fg
             draw_text(env, &r, &ts, &st.search_buf[0], st.search_len as u64)
+
+            // Clickable search-clear `x` pill button on right end of search input
+            local clx: i32 = LAUNCHER_X + LAUNCHER_W - 36
+            local cly: i32 = vy + 5
+            local cl_bg: u32 = pill_bg
+            if st.hover_zone == ZONE_SEARCH_CLEAR then cl_bg = hover_bg end
+            set_rect(&r, sc(clx, q), sc(cly, q), sc1(18, q), sc1(18, q))
+            fill_box(env.surface, &r, sc1(9, q), cl_bg)
+            ts.face = font.FACE_SANS_BOLD as u32
+            ts.size_pt = 11
+            ts.fg = fg_muted
+            ts.flags = 2
+            draw_text(env, &r, &ts, "x", 1)
         else
             ts.fg = fg_muted
             draw_text(env, &r, &ts, "Search Applications...", 22)
         end
 
         if st.launcher_view == 0 then
-            // Grid View (3x3 paged)
-            local gx0: i32 = LAUNCHER_X + 16
+            // Grid View: 3x5 (15 apps per page, fits all 10+ apps cleanly on Page 1!)
+            local gx0: i32 = LAUNCHER_X + 14
             local gy0: i32 = LAUNCHER_Y + 54
-            local page_start: u32 = st.launcher_page * 9
+            local page_start: u32 = st.launcher_page * GRID_PER_PAGE
             local vis: u32 = 0
             local i: u32 = 0
             ts.face = font.FACE_SANS_MEDIUM as u32
@@ -1868,42 +2076,42 @@ _gfx_vec_render:
             ts.flags = 2
             while i < st.catalog_count do
                 if app_matches_filter(st, i) then
-                    if vis >= page_start and vis < (page_start + 9) then
+                    if vis >= page_start and vis < (page_start + GRID_PER_PAGE) then
                         local slot: u32 = vis - page_start
-                        local row: i32 = _gfx_udiv64(slot as u64, 3) as i32
-                        local col: i32 = (slot as i32) - row * 3
-                        local tx: i32 = gx0 + col * 142
-                        local ty: i32 = gy0 + row * 106
+                        local row: i32 = _gfx_udiv64(slot as u64, 5) as i32
+                        local col: i32 = (slot as i32) - row * 5
+                        local tx: i32 = gx0 + col * 107
+                        local ty: i32 = gy0 + row * 102
                         local is_sel: bool = (st.hover_zone == (ZONE_APP_BASE + (i as i32))) or (st.selected_idx == (vis as i32))
                         if is_sel then
-                            set_rect(&r, sc(tx, q), sc(ty, q), sc1(136, q), sc1(98, q))
+                            set_rect(&r, sc(tx, q), sc(ty, q), sc1(104, q), sc1(96, q))
                             draw_card(env.surface, &r, sc1(8, q), hover_bg, 0x44000000 | (accent500 & 0x00FFFFFF), 0)
                         end
-                        set_rect(&r, sc(tx + 46, q), sc(ty + 10, q), sc1(44, q), sc1(44, q))
+                        set_rect(&r, sc(tx + 30, q), sc(ty + 10, q), sc1(44, q), sc1(44, q))
                         draw_icon(env, &r, &st.catalog[i].icon[0], st.catalog[i].icon_len as u64, fg)
-                        set_rect(&r, sc(tx + 4, q), sc(ty + 62, q), sc1(128, q), sc1(26, q))
+                        set_rect(&r, sc(tx + 2, q), sc(ty + 60, q), sc1(100, q), sc1(26, q))
                         draw_text(env, &r, &ts, &st.catalog[i].name[0], st.catalog[i].name_len as u64)
                     end
                     vis += 1
                 end
                 i += 1
             end
-            // Pagination dots when > 9 apps
-            if vis > 9 then
-                local pages: u32 = (_gfx_udiv64((vis + 8) as u64, 9)) as u32
+            // Pagination dots when > 15 apps
+            if vis > GRID_PER_PAGE then
+                local pages: u32 = (_gfx_udiv64((vis + GRID_PER_PAGE - 1) as u64, GRID_PER_PAGE as u64)) as u32
                 if pages > 3 then pages = 3 end
                 local px0: i32 = LAUNCHER_X + ((LAUNCHER_W - (pages as i32) * 20) >> 1)
                 local pi: u32 = 0
                 while pi < pages do
                     local dc: u32 = div_c
                     if pi == st.launcher_page then dc = accent500 end
-                    set_rect(&r, sc(px0 + (pi as i32) * 20 + 4, q), sc(LAUNCHER_Y + 375, q), sc1(8, q), sc1(8, q))
+                    set_rect(&r, sc(px0 + (pi as i32) * 20 + 4, q), sc(LAUNCHER_Y + 370, q), sc1(8, q), sc1(8, q))
                     fill_box(env.surface, &r, sc1(4, q), dc)
                     pi += 1
                 end
             end
         else
-            // Category View: left sidebar + hairline divider + right list
+            // Category View: left sidebar + hairline divider + right 8-row scrollable list + scrollbar
             set_rect(&r, sc(LAUNCHER_X + 132, q), sc(LAUNCHER_Y + 52, q), sc1(1, q), sc1(LAUNCHER_H - 64, q))
             fill_box(env.surface, &r, 0, div_c)
 
@@ -1928,35 +2136,67 @@ _gfx_vec_render:
                 ci += 1
             end
 
-            // Right scrollable list (up to 7 rows)
+            // Right scrollable list (8 visible rows starting at cat_scroll)
+            local total_f: u32 = count_filtered_apps(st)
+            local row_w: i32 = LAUNCHER_W - 160
+            local scr_off: u32 = 0
+            if st.cat_scroll > 0 then scr_off = st.cat_scroll as u32 end
             local vis: u32 = 0
+            local drawn: i32 = 0
             local i: u32 = 0
-            while i < st.catalog_count and vis < 7 do
+            while i < st.catalog_count and drawn < CAT_VIS_ROWS do
                 if app_matches_filter(st, i) then
-                    local ry: i32 = LAUNCHER_Y + 54 + (vis as i32) * 44
-                    local is_sel: bool = (st.hover_zone == (ZONE_APP_BASE + (i as i32))) or (st.selected_idx == (vis as i32))
-                    if is_sel then
-                        set_rect(&r, sc(LAUNCHER_X + 140, q), sc(ry, q), sc1(LAUNCHER_W - 154, q), sc1(40, q))
-                        fill_box(env.surface, &r, sc1(6, q), hover_bg)
+                    if vis >= scr_off then
+                        local ry: i32 = LAUNCHER_Y + 54 + drawn * 40
+                        local is_sel: bool = (st.hover_zone == (ZONE_APP_BASE + (i as i32))) or (st.selected_idx == (vis as i32))
+                        if is_sel then
+                            set_rect(&r, sc(LAUNCHER_X + 140, q), sc(ry, q), sc1(row_w, q), sc1(36, q))
+                            fill_box(env.surface, &r, sc1(6, q), hover_bg)
+                        end
+                        set_rect(&r, sc(LAUNCHER_X + 148, q), sc(ry + 4, q), sc1(28, q), sc1(28, q))
+                        draw_icon(env, &r, &st.catalog[i].icon[0], st.catalog[i].icon_len as u64, fg)
+
+                        ts.face = font.FACE_SANS_SEMIBOLD as u32
+                        ts.size_pt = 13
+                        ts.fg = fg
+                        ts.flags = 0
+                        set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 1, q), sc1(row_w - 52, q), sc1(19, q))
+                        draw_text(env, &r, &ts, &st.catalog[i].name[0], st.catalog[i].name_len as u64)
+
+                        ts.face = font.FACE_SANS_REGULAR as u32
+                        ts.size_pt = 11
+                        ts.fg = fg_muted
+                        set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 18, q), sc1(row_w - 52, q), sc1(16, q))
+                        draw_text(env, &r, &ts, &st.catalog[i].category[0], st.catalog[i].cat_len as u64)
+                        drawn += 1
                     end
-                    set_rect(&r, sc(LAUNCHER_X + 148, q), sc(ry + 6, q), sc1(28, q), sc1(28, q))
-                    draw_icon(env, &r, &st.catalog[i].icon[0], st.catalog[i].icon_len as u64, fg)
-
-                    ts.face = font.FACE_SANS_SEMIBOLD as u32
-                    ts.size_pt = 13
-                    ts.fg = fg
-                    ts.flags = 0
-                    set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 2, q), sc1(240, q), sc1(20, q))
-                    draw_text(env, &r, &ts, &st.catalog[i].name[0], st.catalog[i].name_len as u64)
-
-                    ts.face = font.FACE_SANS_REGULAR as u32
-                    ts.size_pt = 11
-                    ts.fg = fg_muted
-                    set_rect(&r, sc(LAUNCHER_X + 186, q), sc(ry + 20, q), sc1(240, q), sc1(16, q))
-                    draw_text(env, &r, &ts, &st.catalog[i].category[0], st.catalog[i].cat_len as u64)
                     vis += 1
                 end
                 i += 1
+            end
+
+            // Subtle rounded scrollbar when filtered apps exceed visible rows
+            if total_f > (CAT_VIS_ROWS as u32) then
+                local track_x: i32 = LAUNCHER_X + LAUNCHER_W - 12
+                local track_y: i32 = LAUNCHER_Y + 56
+                local track_h: i32 = CAT_VIS_ROWS * 40 - 8
+                set_rect(&r, sc(track_x, q), sc(track_y, q), sc1(4, q), sc1(track_h, q))
+                fill_box(env.surface, &r, sc1(2, q), div_c)
+
+                local thumb_h: i32 = _gfx_udiv64((track_h as u64) * (CAT_VIS_ROWS as u64), total_f as u64) as i32
+                if thumb_h < 24 then thumb_h = 24 end
+                local max_scr: u32 = total_f - (CAT_VIS_ROWS as u32)
+                local thumb_y: i32 = track_y
+                if max_scr > 0 then
+                    local avail: i32 = track_h - thumb_h
+                    local clamped_s: u32 = scr_off
+                    if clamped_s > max_scr then clamped_s = max_scr end
+                    thumb_y += _gfx_udiv64((avail as u64) * (clamped_s as u64), max_scr as u64) as i32
+                end
+                local thumb_c: u32 = 0x55000000
+                if is_dark then thumb_c = 0x55FFFFFF end
+                set_rect(&r, sc(track_x, q), sc(thumb_y, q), sc1(4, q), sc1(thumb_h, q))
+                fill_box(env.surface, &r, sc1(2, q), thumb_c)
             end
         end
     end
@@ -1994,11 +2234,8 @@ _gfx_vec_render:
         local ts: TextStyle
         ts.scale_q16 = q
 
-        // Top caret centered under clock + card container
-        set_rect(&r, sc(cx + (CAL_W >> 1) - 6, q), sc(CAL_Y - 4, q), sc1(12, q), sc1(6, q))
-        fill_box(env.surface, &r, sc1(2, q), bg)
-        set_rect(&r, sc(cx, q), sc(CAL_Y, q), sc1(CAL_W, q), sc1(CAL_H, q))
-        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+        // Card container with soft drop shadow & upward triangular arrow caret centered under Clock
+        draw_popover_card(st, env, cx, CAL_Y, pack_wh(CAL_W, CAL_H), st.width_pt >> 1)
 
         // Header: < | Month Year | > | Today
         if st.hover_zone == ZONE_CAL_PREV then
@@ -2057,46 +2294,81 @@ _gfx_vec_render:
             wd += 1
         end
 
-        // Month day cells
+        // Month day cells (all 42 cells: dimmed leading/trailing out-of-month days + active month days)
         local first_dow: u32 = day_of_week(st.cal_year, st.cal_month, 1)
         local dim: u32 = days_in_month(st.cal_year, st.cal_month)
+        local prev_m: u32 = st.cal_month - 1
+        local prev_y: u32 = st.cal_year
+        if prev_m == 0 then
+            prev_m = 12
+            if prev_y > 1970 then prev_y -= 1 end
+        end
+        local prev_dim: u32 = days_in_month(prev_y, prev_m)
+        local fg_dim: u32 = 0x602E3436
+        if is_dark then fg_dim = 0x55F2F2F2 end
+
         local day_buf: [4]u8
-        local d: u32 = 1
-        while d <= dim do
-            local cell: u32 = first_dow + (d - 1)
+        local cell: u32 = 0
+        while cell < 42 do
             local row: i32 = _gfx_udiv64(cell as u64, 7) as i32
             local col: i32 = (cell as i32) - row * 7
             local dx: i32 = cx + 18 + col * 38
             local dy: i32 = CAL_Y + 70 + row * 30
+            local disp_d: u32 = 1
 
-            local is_today: bool = (st.cal_year == 2026 and st.cal_month == 12 and d == st.cal_today_day)
-            local is_sel: bool = (d == st.cal_selected_day)
-            local is_hov: bool = (st.hover_zone == (ZONE_CAL_DAY_BASE + ((d - 1) as i32)))
-
-            if is_today or is_sel then
-                set_rect(&r, sc(dx + 4, q), sc(dy + 1, q), sc1(28, q), sc1(26, q))
-                fill_box(env.surface, &r, sc1(13, q), accent500)
-                ts.fg = 0xFFFFFFFF
-                ts.face = font.FACE_SANS_BOLD as u32
-            else
-                if is_hov then
-                    set_rect(&r, sc(dx + 4, q), sc(dy + 1, q), sc1(28, q), sc1(26, q))
-                    fill_box(env.surface, &r, sc1(13, q), hover_bg)
-                end
-                ts.fg = fg
+            if cell < first_dow then
+                // Leading days from previous month (dimmed)
+                disp_d = prev_dim - (first_dow - 1 - cell)
+                ts.fg = fg_dim
                 ts.face = font.FACE_SANS_REGULAR as u32
+            elseif cell >= (first_dow + dim) then
+                // Trailing days from next month (dimmed)
+                disp_d = (cell - (first_dow + dim)) + 1
+                ts.fg = fg_dim
+                ts.face = font.FACE_SANS_REGULAR as u32
+            else
+                local d: u32 = cell - first_dow + 1
+                disp_d = d
+                local is_today: bool = (st.cal_year == 2026 and st.cal_month == 12 and d == st.cal_today_day)
+                local is_sel: bool = (d == st.cal_selected_day)
+                local is_hov: bool = (st.hover_zone == (ZONE_CAL_DAY_BASE + ((d - 1) as i32)))
+
+                if is_today or is_sel then
+                    set_rect(&r, sc(dx + 4, q), sc(dy + 1, q), sc1(28, q), sc1(26, q))
+                    fill_box(env.surface, &r, sc1(13, q), accent500)
+                    ts.fg = 0xFFFFFFFF
+                    ts.face = font.FACE_SANS_BOLD as u32
+                else
+                    if is_hov then
+                        set_rect(&r, sc(dx + 4, q), sc(dy + 1, q), sc1(28, q), sc1(26, q))
+                        fill_box(env.surface, &r, sc1(13, q), hover_bg)
+                    end
+                    ts.fg = fg
+                    ts.face = font.FACE_SANS_REGULAR as u32
+                end
             end
-            local dl: u32 = format_u32_buf(&day_buf[0], 0, 3, d)
+
+            local dl: u32 = format_u32_buf(&day_buf[0], 0, 3, disp_d)
             day_buf[dl] = 0
             ts.size_pt = 12
             ts.flags = 2
             set_rect(&r, sc(dx, q), sc(dy, q), sc1(36, q), sc1(28, q))
             draw_text(env, &r, &ts, &day_buf[0], dl as u64)
-            d += 1
+            cell += 1
         end
 
+        // Calm "No Events on This Day" divider row
+        set_rect(&r, sc(cx + 14, q), sc(CAL_Y + 256, q), sc1(CAL_W - 28, q), sc1(1, q))
+        fill_box(env.surface, &r, 0, div_c)
+        ts.face = font.FACE_SANS_REGULAR as u32
+        ts.size_pt = 12
+        ts.fg = fg_muted
+        ts.flags = 2
+        set_rect(&r, sc(cx + 16, q), sc(CAL_Y + 262, q), sc1(CAL_W - 32, q), sc1(24, q))
+        draw_text(env, &r, &ts, "No Events on This Day", 21)
+
         // Footer divider + Uptime + System Settings...
-        set_rect(&r, sc(cx + 14, q), sc(CAL_Y + 264, q), sc1(CAL_W - 28, q), sc1(1, q))
+        set_rect(&r, sc(cx + 14, q), sc(CAL_Y + 292, q), sc1(CAL_W - 28, q), sc1(1, q))
         fill_box(env.surface, &r, 0, div_c)
 
         local up_buf: [20]u8
@@ -2109,17 +2381,17 @@ _gfx_vec_render:
         ts.size_pt = 12
         ts.fg = fg_muted
         ts.flags = 0
-        set_rect(&r, sc(cx + 16, q), sc(CAL_Y + 274, q), sc1(110, q), sc1(28, q))
+        set_rect(&r, sc(cx + 16, q), sc(CAL_Y + 302, q), sc1(110, q), sc1(28, q))
         draw_text(env, &r, &ts, &up_buf[0], up_p as u64)
 
         if st.hover_zone == ZONE_CAL_SETTINGS then
-            set_rect(&r, sc(cx + 140, q), sc(CAL_Y + 274, q), sc1(146, q), sc1(28, q))
+            set_rect(&r, sc(cx + 140, q), sc(CAL_Y + 302, q), sc1(146, q), sc1(28, q))
             fill_box(env.surface, &r, sc1(5, q), hover_bg)
         end
         ts.face = font.FACE_SANS_MEDIUM as u32
         ts.fg = accent500
         ts.flags = 2
-        set_rect(&r, sc(cx + 140, q), sc(CAL_Y + 274, q), sc1(146, q), sc1(28, q))
+        set_rect(&r, sc(cx + 140, q), sc(CAL_Y + 302, q), sc1(146, q), sc1(28, q))
         draw_text(env, &r, &ts, "System Settings...", 18)
     end
 
@@ -2159,8 +2431,7 @@ _gfx_vec_render:
         local ts: TextStyle
         ts.scale_q16 = q
 
-        set_rect(&r, sc(nx, q), sc(NET_Y, q), sc1(NET_W, q), sc1(NET_H, q))
-        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+        draw_popover_card(st, env, nx, NET_Y, pack_wh(NET_W, NET_H), (st.width_pt - 96) + 8)
 
         // Status dot + "Wired Ethernet" + Connected/Offline switch
         local dot_c: u32 = green500
@@ -2251,8 +2522,7 @@ _gfx_vec_render:
         local ts: TextStyle
         ts.scale_q16 = q
 
-        set_rect(&r, sc(fx, q), sc(NOTIF_Y, q), sc1(NOTIF_W, q), sc1(NOTIF_H, q))
-        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+        draw_popover_card(st, env, fx, NOTIF_Y, pack_wh(NOTIF_W, NOTIF_H), (st.width_pt - 96) + 36)
 
         // Top row: Do Not Disturb switch
         ts.face = font.FACE_SANS_SEMIBOLD as u32
@@ -2343,8 +2613,8 @@ _gfx_vec_render:
         local ts: TextStyle
         ts.scale_q16 = q
 
-        set_rect(&r, sc(tx, q), sc(TOAST_Y, q), sc1(TOAST_W, q), sc1(TOAST_H, q))
-        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+        // Soft drop shadow + toast card
+        draw_popover_card(st, env, tx, TOAST_Y, pack_wh(TOAST_W, TOAST_H), 0)
 
         set_rect(&r, sc(tx + 14, q), sc(TOAST_Y + 19, q), sc1(32, q), sc1(32, q))
         draw_icon(env, &r, &st.notifs[0].icon[0], st.notifs[0].icon_len as u64, fg)
@@ -2396,9 +2666,8 @@ _gfx_vec_render:
         local ts: TextStyle
         ts.scale_q16 = q
 
-        // Card container
-        set_rect(&r, sc(qx, q), sc(QUICK_Y, q), sc1(QUICK_W, q), sc1(QUICK_H, q))
-        draw_card(env.surface, &r, sc1(8, q), bg, border_c, hi_c)
+        // Card container with soft drop shadow & upward triangular arrow caret under Quick Settings indicator
+        draw_popover_card(st, env, qx, QUICK_Y, pack_wh(QUICK_W, QUICK_H), (st.width_pt - 96) + 64)
 
         // Row 1: Dark Style toggle (y=46..82 -> E2E click at (966, 62))
         ts.face = font.FACE_SANS_SEMIBOLD as u32
@@ -2433,27 +2702,30 @@ _gfx_vec_render:
             ai += 1
         end
 
-        // Row 3: Display Scale segmented pills (100% / 150% / 200%)
+        // Row 3: Display Scale segmented pills (100% | 125% | 150% | 200%)
         set_rect(&r, sc(qx + 16, q), sc(QUICK_Y + 110, q), sc1(160, q), sc1(16, q))
         draw_text(env, &r, &ts, "Display Scale", 13)
         ts.face = font.FACE_SANS_SEMIBOLD as u32
-        ts.size_pt = 12
+        ts.size_pt = 11
         ts.flags = 2
         local si: i32 = 0
-        while si < 3 do
-            local sx: i32 = qx + 16 + si * 80
+        while si < 4 do
+            local sx: i32 = qx + 16 + si * 60
             local sy: i32 = QUICK_Y + 130
             local active: bool = false
             local lbl: *const u8 = "100%"
             if si == 0 then
                 lbl = "100%"
-                active = (st.scale_q16 <= 75000)
+                active = (st.scale_q16 <= 73728)
             elseif si == 1 then
+                lbl = "125%"
+                active = (st.scale_q16 > 73728 and st.scale_q16 <= 90112)
+            elseif si == 2 then
                 lbl = "150%"
-                active = (st.scale_q16 > 75000 and st.scale_q16 <= 115000)
+                active = (st.scale_q16 > 90112 and st.scale_q16 <= 114688)
             else
                 lbl = "200%"
-                active = (st.scale_q16 > 115000)
+                active = (st.scale_q16 > 114688)
             end
             local pbg: u32 = pill_bg
             ts.fg = fg
@@ -2461,7 +2733,7 @@ _gfx_vec_render:
                 pbg = accent500
                 ts.fg = 0xFFFFFFFF
             end
-            set_rect(&r, sc(sx, q), sc(sy, q), sc1(74, q), sc1(26, q))
+            set_rect(&r, sc(sx, q), sc(sy, q), sc1(56, q), sc1(26, q))
             draw_card(env.surface, &r, sc1(6, q), pbg, 0x22000000, 0)
             draw_text(env, &r, &ts, lbl, 4)
             si += 1
@@ -2536,8 +2808,7 @@ _gfx_vec_render:
         ts.size_pt = 13
         ts.flags = 0
 
-        set_rect(&r, sc(mx, q), sc(my, q), sc1(DMENU_W, q), sc1(DMENU_H, q))
-        draw_card(env.surface, &r, sc1(7, q), bg, border_c, hi_c)
+        draw_popover_card(st, env, mx, my, pack_wh(DMENU_W, DMENU_H), 0)
 
         local idx: i32 = 0
         while idx < 4 do
@@ -2626,13 +2897,23 @@ _gfx_vec_render:
         draw_text(env, &r, &ts, &st.clock_buf[0], st.clock_len as u64)
 
         // 5. Right: Separate symbolic GVEC indicators (Network, Notifications, Quick Settings)
+        // Subtle 1px drop shadow behind symbolic icons when top bar is transparent over light wallpaper
         local rx_pt: i32 = st.width_pt - 96
         local ico_sz: i32 = sc1(16, q)
         local ico_y: i32 = (bar_h_px - ico_sz) >> 1
+        local sh_dy: i32 = sc1(1, q)
 
         if st.hover_zone == ZONE_BAR_NET or st.popover == POPOVER_NETWORK then
             set_rect(&r, sc(rx_pt - 5, q), sc(3, q), sc1(26, q), sc1(22, q))
             fill_box(s, &r, sc1(5, q), 0x30FFFFFF)
+        end
+        if shadow_bit ~= 0 then
+            set_rect(&r, sc(rx_pt, q), ico_y + sh_dy, ico_sz, ico_sz)
+            if st.net_offline ~= 0 then
+                draw_icon(env, &r, "network-offline-symbolic", 24, 0x90000000)
+            else
+                draw_icon(env, &r, "network-wired-symbolic", 22, 0x90000000)
+            end
         end
         set_rect(&r, sc(rx_pt, q), ico_y, ico_sz, ico_sz)
         if st.net_offline ~= 0 then
@@ -2644,6 +2925,14 @@ _gfx_vec_render:
         if st.hover_zone == ZONE_BAR_NOTIF or st.popover == POPOVER_NOTIF then
             set_rect(&r, sc(rx_pt + 23, q), sc(3, q), sc1(26, q), sc1(22, q))
             fill_box(s, &r, sc1(5, q), 0x30FFFFFF)
+        end
+        if shadow_bit ~= 0 then
+            set_rect(&r, sc(rx_pt + 28, q), ico_y + sh_dy, ico_sz, ico_sz)
+            if st.dnd_enabled ~= 0 then
+                draw_icon(env, &r, "notification-disabled-symbolic", 30, 0x90000000)
+            else
+                draw_icon(env, &r, "notification-symbolic", 21, 0x90000000)
+            end
         end
         set_rect(&r, sc(rx_pt + 28, q), ico_y, ico_sz, ico_sz)
         if st.dnd_enabled ~= 0 then
@@ -2660,6 +2949,10 @@ _gfx_vec_render:
         if st.hover_zone == ZONE_BAR_QUICK or st.popover == POPOVER_QUICK then
             set_rect(&r, sc(rx_pt + 51, q), sc(3, q), sc1(26, q), sc1(22, q))
             fill_box(s, &r, sc1(5, q), 0x30FFFFFF)
+        end
+        if shadow_bit ~= 0 then
+            set_rect(&r, sc(rx_pt + 56, q), ico_y + sh_dy, ico_sz, ico_sz)
+            draw_icon(env, &r, "system-shutdown-symbolic", 24, 0x90000000)
         end
         set_rect(&r, sc(rx_pt + 56, q), ico_y, ico_sz, ico_sz)
         draw_icon(env, &r, "system-shutdown-symbolic", 24, 0xFFFFFFFF)

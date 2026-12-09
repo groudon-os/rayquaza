@@ -274,9 +274,10 @@ region text, exec, align=16
                 t1 = core.DOCK_CAPSULE_H_PT
                 mem32[t0 + proto.OpenRequest.min_height] = t1:32
 
-                // FLAG_PREMUL_ALPHA | FLAG_NO_SHADOW keeps reserved top tooltip/menu headroom 100% transparent!
+                // FLAG_PREMUL_ALPHA | FLAG_NO_SHADOW | FLAG_BACKDROP_BLUR: Porygon blurs ONLY the floating
+                // bottom dock capsule region while keeping transparent tooltip/menu headroom 100% clear!
                 // Request FLAG_KEY_GRAB while context menu is expanded so Esc & focus-loss dismiss cleanly.
-                movi @t1, proto.FLAG_PREMUL_ALPHA | proto.FLAG_NO_SHADOW
+                movi @t1, proto.FLAG_PREMUL_ALPHA | proto.FLAG_NO_SHADOW | proto.FLAG_BACKDROP_BLUR
                 if h_pt >u core.DOCK_IDLE_H_PT then
                     t1 |= proto.FLAG_KEY_GRAB
                 end
@@ -520,6 +521,17 @@ region text, exec, align=16
                     if t0:32 ~= 0 then
                         movi @a0, HANDLE_SHELL_CTL
                         a1 = proto.SHELL_ACTIVATE_WINDOW
+                        a2 = 0
+                        a3:32 = mem32[ap + core.Action.surface_id]
+                        invoke window.send_header
+                    end
+
+                elseif kind == core.ACTION_MINIMIZE_WINDOW then
+                    addr @t0, hst
+                    t0:32 = mem32[t0 + HostState.has_shell]
+                    if t0:32 ~= 0 then
+                        movi @a0, HANDLE_SHELL_CTL
+                        a1 = proto.SHELL_MINIMIZE_WINDOW
                         a2 = 0
                         a3:32 = mem32[ap + core.Action.surface_id]
                         invoke window.send_header

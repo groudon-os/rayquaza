@@ -1680,14 +1680,15 @@ region text, align=16
             ret
         end
 
-    // handle_overview_click(px_x: i32, px_y: i32) — selects clicked window thumbnail or workspace pill
+    // handle_overview_click(px_x: i32, px_y: i32) — handles miniature workspace cards, `+` add workspace,
+    // top-right window close `x` pill, and thumbnail selection
     align 4
     handle_overview_click:
         do
             let pxx @ abi.s0, pxy @ abi.s1, i @ abi.s2, slotp @ abi.s3, cols @ abi.s4
-            let a0 @ abi.arg0, a1 @ abi.arg1, r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(sc_q: u64, ws_cw: u64, ws_ch: u64, ws_gap: u64, ws_addw: u64, gx: u64, gy: u64), align 16
                 if_arch x86
                     movsxd @pxx, @a0:32
                     movsxd @pxy, @a1:32
@@ -1696,26 +1697,58 @@ region text, align=16
                     sxtw @pxy, @a1:32
                 end
 
-                // 1. Check workspace pills at bottom
+                // 1. Check Gala miniature workspace cards (108x68 pt) + `+` Add Workspace card (up to 4)
                 addr @t0, pstate.comp
                 cols:32 = mem32[t0 + pstate.CompositorState.workspace_count]
                 if cols == 0 then
                     cols = 1
                 end
+                if cols >u 4 then
+                    cols = 4
+                end
+                a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
+                mem64[stack + frame.sc_q] = a1
+
+                a0 = 108
+                invoke math.scale_q16_min1
+                mem64[stack + frame.ws_cw] = r0
+                a0 = 68
+                a1 = mem64[stack + frame.sc_q]
+                invoke math.scale_q16_min1
+                mem64[stack + frame.ws_ch] = r0
+                a0 = 14
+                a1 = mem64[stack + frame.sc_q]
+                invoke math.scale_q16_min1
+                mem64[stack + frame.ws_gap] = r0
+                a0 = 64
+                a1 = mem64[stack + frame.sc_q]
+                invoke math.scale_q16_min1
+                mem64[stack + frame.ws_addw] = r0
+
+                a0 = 108
+                a1 = mem64[stack + frame.sc_q]
+                invoke math.scale_q16_min1
+                t1 := r0
+                addr @t0, pstate.comp
                 a0:32 = mem32[t0 + pstate.CompositorState.screen_h]
-                if a0 >u 48 then
-                    a0 -= 48
+                if a0 >u t1 then
+                    a0 -= t1
                 else
                     a0 = 0
                 end
+                mem64[stack + frame.gy] = a0
+
+                a1 = mem64[stack + frame.ws_ch]
+                a1 += a0
                 if pxy >=s a0 then
-                    a1 := a0
-                    a1 += 20
-                    if pxy <=s a1 then
-                        a0 := cols
-                        a1 = 52
-                        a0 *= a1
-                        a0 -= 12
+                    if pxy <s a1 then
+                        // start_x = (screen_w - (cols * (ws_cw + ws_gap) - ws_gap)) >> 1
+                        a0 = mem64[stack + frame.ws_cw]
+                        a1 = mem64[stack + frame.ws_gap]
+                        a0 += a1
+                        a0 *= cols
+                        a0 -= a1
+                        addr @t0, pstate.comp
                         t1:32 = mem32[t0 + pstate.CompositorState.screen_w]
                         if t1 >u a0 then
                             t1 -= a0
@@ -1723,15 +1756,19 @@ region text, align=16
                         else
                             t1 = 0
                         end
+                        mem64[stack + frame.gx] = t1
+
                         i = 0
                         while i <u cols do
-                            a0 := i
-                            a1 = 52
-                            a0 *= a1
+                            a0 = mem64[stack + frame.ws_cw]
+                            a1 = mem64[stack + frame.ws_gap]
+                            a0 += a1
+                            a0 *= i
+                            t1 = mem64[stack + frame.gx]
                             a0 += t1
                             if pxx >=s a0 then
-                                a1 := a0
-                                a1 += 40
+                                a1 = mem64[stack + frame.ws_cw]
+                                a1 += a0
                                 if pxx <s a1 then
                                     a0 := i
                                     invoke switch_workspace
@@ -1740,10 +1777,77 @@ region text, align=16
                             end
                             i += 1
                         end
+
+                        // Check `+` Add Workspace card when cols < 4
+                        if cols <u 4 then
+                            a0 = mem64[stack + frame.ws_cw]
+                            a1 = mem64[stack + frame.ws_gap]
+                            a0 += a1
+                            a0 *= cols
+                            t1 = mem64[stack + frame.gx]
+                            a0 += t1
+                            if pxx >=s a0 then
+                                a1 = mem64[stack + frame.ws_addw]
+                                a1 += a0
+                                if pxx <s a1 then
+                                    a0 := cols
+                                    a0 += 1
+                                    addr @t0, pstate.comp
+                                    mem32[t0 + pstate.CompositorState.workspace_count] = a0:32
+                                    a0 := cols
+                                    invoke switch_workspace
+                                    goto .done
+                                end
+                            end
+                        end
                     end
                 end
 
-                // 2. Check window thumbnail bounds (overview_x/y/w/h)
+                // 2. Check top-right red close `x` pill (22x22 at (ox+ow-12, oy-10)) BEFORE thumbnail body
+                i = 0
+                while i <u pstate.MAX_SURFACES do
+                    a0 := i
+                    invoke pstate.slot_ptr
+                    slotp := r0
+                    t0:32 = mem32[slotp + pstate.SurfaceSlot.in_use]
+                    if t0:32 >=u 2 then
+                        t0:32 = mem32[slotp + pstate.SurfaceSlot.overview_w]
+                        t1:32 = mem32[slotp + pstate.SurfaceSlot.overview_h]
+                        if t0 >u 0 then
+                            if t1 >u 0 then
+                                a0:32 = mem32[slotp + pstate.SurfaceSlot.overview_x]
+                                a0 += t0
+                                if a0 >u 12 then
+                                    a0 -= 12
+                                end
+                                a1:32 = mem32[slotp + pstate.SurfaceSlot.overview_y]
+                                if a1 >u 10 then
+                                    a1 -= 10
+                                end
+                                if pxx >=s a0 then
+                                    a0 += 22
+                                    if pxx <s a0 then
+                                        if pxy >=s a1 then
+                                            a1 += 22
+                                            if pxy <s a1 then
+                                                a0 = mem64[slotp + pstate.SurfaceSlot.channel]
+                                                a1 = proto.EVENT_CLOSE_REQUESTED
+                                                a2 = 0
+                                                a3 = 0
+                                                invoke pstate.send_header
+                                                invoke pstate.mark_full_repaint
+                                                goto .done
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    i += 1
+                end
+
+                // 3. Check window thumbnail bounds (overview_x/y/w/h)
                 i = 0
                 while i <u pstate.MAX_SURFACES do
                     a0 := i
@@ -2021,8 +2125,138 @@ region text, align=16
                             end
 
                             addr @a2, pstate.comp
+                            // Intellihide bottom-edge reveal: pushing pointer to screen_h - 3 temporarily reveals hidden ANCHOR_BOTTOM dock!
+                            a3:32 = mem32[a2 + pstate.CompositorState.dock_intellihide]
+                            if a3:32 ~= 0 then
+                                a3:32 = mem32[a2 + pstate.CompositorState.overview_active]
+                                if a3:32 == 0 then
+                                    a4:32 = mem32[a2 + pstate.CompositorState.screen_h]
+                                    a5 = mem64[stack + frame.pxy]
+                                    t0 := a4
+                                    if t0 >u 3 then
+                                        t0 -= 3
+                                    end
+                                    if a5 >=s t0 then
+                                        a0 = 0
+                                        while a0 <u pstate.MAX_SURFACES do
+                                            mem64[stack + frame.snap_m] = a0
+                                            invoke pstate.slot_ptr
+                                            t1:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
+                                            if t1:32 >=u 2 then
+                                                t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                                                if t1:32 == proto.ROLE_PANEL then
+                                                    t1:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
+                                                    if t1:32 == proto.ANCHOR_BOTTOM then
+                                                        t1:32 = mem32[r0 + pstate.SurfaceSlot.panel_visible]
+                                                        if t1:32 == 0 then
+                                                            t1 = 1
+                                                            mem32[r0 + pstate.SurfaceSlot.panel_visible] = t1:32
+                                                            invoke pstate.mark_full_repaint
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                            a0 = mem64[stack + frame.snap_m]
+                                            a0 += 1
+                                        end
+                                    else
+                                        // Tuck dock back away when leaving bottom zone while a window is maximized
+                                        addr @a2, pstate.comp
+                                        t1:32 = mem32[a2 + pstate.CompositorState.has_maximized]
+                                        if t1:32 ~= 0 then
+                                            a0 = 110
+                                            a1 := sc_q
+                                            invoke math.scale_q16_min1
+                                            addr @a2, pstate.comp
+                                            a4:32 = mem32[a2 + pstate.CompositorState.screen_h]
+                                            if a4 >u r0 then
+                                                a4 -= r0
+                                            else
+                                                a4 = 0
+                                            end
+                                            a5 = mem64[stack + frame.pxy]
+                                            if a5 <s a4 then
+                                                a0 = 0
+                                                while a0 <u pstate.MAX_SURFACES do
+                                                    mem64[stack + frame.snap_m] = a0
+                                                    invoke pstate.slot_ptr
+                                                    t1:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
+                                                    if t1:32 >=u 2 then
+                                                        t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                                                        if t1:32 == proto.ROLE_PANEL then
+                                                            t1:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
+                                                            if t1:32 == proto.ANCHOR_BOTTOM then
+                                                                t1:32 = mem32[r0 + pstate.SurfaceSlot.panel_visible]
+                                                                if t1:32 ~= 0 then
+                                                                    t1:32 = mem32[r0 + pstate.SurfaceSlot.surface_flags]
+                                                                    t1 &= proto.FLAG_KEY_GRAB
+                                                                    if t1 == 0 then
+                                                                        t1 = 0
+                                                                        mem32[r0 + pstate.SurfaceSlot.panel_visible] = t1:32
+                                                                        invoke pstate.mark_full_repaint
+                                                                    end
+                                                                end
+                                                            end
+                                                        end
+                                                    end
+                                                    a0 = mem64[stack + frame.snap_m]
+                                                    a0 += 1
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+
+                            addr @a2, pstate.comp
                             a3:32 = mem32[a2 + pstate.CompositorState.overview_active]
-                            if a3:32 == 0 then
+                            if a3:32 ~= 0 then
+                                // Track overview thumbnail hover changes so Aqua border + close `x` pill update cleanly
+                                hit_s = pstate.SLOT_NONE
+                                a0 = 0
+                                while a0 <u pstate.MAX_SURFACES do
+                                    mem64[stack + frame.snap_m] = a0
+                                    invoke pstate.slot_ptr
+                                    t1:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
+                                    if t1:32 >=u 2 then
+                                        t0:32 = mem32[r0 + pstate.SurfaceSlot.overview_w]
+                                        t1:32 = mem32[r0 + pstate.SurfaceSlot.overview_h]
+                                        if t0 >u 0 then
+                                            if t1 >u 0 then
+                                                a1:32 = mem32[r0 + pstate.SurfaceSlot.overview_x]
+                                                a2:32 = mem32[r0 + pstate.SurfaceSlot.overview_y]
+                                                a3 = mem64[stack + frame.pxx]
+                                                a4 = mem64[stack + frame.pxy]
+                                                if a3 >=s a1 then
+                                                    a1 += t0
+                                                    if a3 <s a1 then
+                                                        if a4 >=s a2 then
+                                                            a2 += t1
+                                                            if a4 <s a2 then
+                                                                hit_s = mem64[stack + frame.snap_m]
+                                                                break
+                                                            end
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    end
+                                    a0 = mem64[stack + frame.snap_m]
+                                    a0 += 1
+                                end
+                                addr @t0, pstate.comp
+                                a0:32 = mem32[t0 + pstate.CompositorState.hover_slot]
+                                if_arch x86
+                                    movsxd @a0, @a0:32
+                                elseif_arch aarch64
+                                    sxtw @a0, @a0:32
+                                end
+                                if a0 ~= hit_s then
+                                    mem32[t0 + pstate.CompositorState.hover_slot] = hit_s:32
+                                    invoke pstate.mark_full_repaint
+                                end
+                            else
                                 // Logical hit test & hover enter/move/leave delivery
                                 a0 = mem64[stack + frame.pxx]
                                 a1 := sc_q
@@ -2134,6 +2368,28 @@ region text, align=16
                                 mem32[t0 + pstate.CompositorState.hover_slot] = hit_s:32
 
                                 if hit_s <s 0 then
+                                    // Dismiss any focused FLAG_KEY_GRAB panel (Wingull popover / Pelipper context menu) on desktop click
+                                    a0:32 = mem32[t0 + pstate.CompositorState.focused_slot]
+                                    if_arch x86
+                                        movsxd @a0, @a0:32
+                                    elseif_arch aarch64
+                                        sxtw @a0, @a0:32
+                                    end
+                                    if a0 >=s 0 then
+                                        if a0 <s pstate.MAX_SURFACES then
+                                            invoke pstate.slot_ptr
+                                            t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                                            if t1:32 == proto.ROLE_PANEL then
+                                                t1:32 = mem32[r0 + pstate.SurfaceSlot.surface_flags]
+                                                t1 &= proto.FLAG_KEY_GRAB
+                                                if t1 ~= 0 then
+                                                    a0 = pstate.SLOT_NONE
+                                                    invoke set_focus
+                                                end
+                                            end
+                                        end
+                                    end
+                                    addr @t0, pstate.comp
                                     // Right-click empty desktop wallpaper -> SHELL_DESKTOP_MENU(aux = (x_pt << 16) | y_pt)
                                     a0:32 = mem32[evp + devt.InputEvent.code]
                                     if a0:32 == 2 then
@@ -2192,6 +2448,31 @@ region text, align=16
                                     if a1 ~= 0 then
                                         a0 := hit_s
                                         invoke set_focus
+                                    else
+                                        // Clicking a non-key-grab panel (e.g. Pelipper) still dismisses another focused FLAG_KEY_GRAB panel!
+                                        addr @t0, pstate.comp
+                                        a0:32 = mem32[t0 + pstate.CompositorState.focused_slot]
+                                        if_arch x86
+                                            movsxd @a0, @a0:32
+                                        elseif_arch aarch64
+                                            sxtw @a0, @a0:32
+                                        end
+                                        if a0 >=s 0 then
+                                            if a0 ~= hit_s then
+                                                if a0 <s pstate.MAX_SURFACES then
+                                                    invoke pstate.slot_ptr
+                                                    t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                                                    if t1:32 == proto.ROLE_PANEL then
+                                                        t1:32 = mem32[r0 + pstate.SurfaceSlot.surface_flags]
+                                                        t1 &= proto.FLAG_KEY_GRAB
+                                                        if t1 ~= 0 then
+                                                            a0 = pstate.SLOT_NONE
+                                                            invoke set_focus
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                        end
                                     end
 
                                     a0 := slotp
