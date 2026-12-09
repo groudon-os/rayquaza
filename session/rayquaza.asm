@@ -2167,11 +2167,11 @@ region text, exec, align=16
                         t0 = mem64[stack + frame.gcnt]
                         t0 += 1
                         mem64[stack + frame.gcnt] = t0
-                        goto .grants_ready
                     end
                 end
 
-                t1 := a5
+                addr @t0, manifest_buf
+                t1:32 = mem32[t0 + core.AppManifest.permissions]
                 t1 &= core.PERM_STORAGE_FOLDER
                 if t1 ~= 0 then
                     addr @t0, sst
@@ -2183,8 +2183,13 @@ region text, exec, align=16
                         addr @t0, grants_buf
                         a0 += t0
                         movi @a1, HANDLE_GFS_ROOT
-                        a2 = 7
-                        movi @a3, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
+                        t0 = mem64[stack + frame.opt_ch]
+                        if t0 ~= 0 then
+                            a2 = 8
+                        else
+                            a2 = 7
+                        end
+                        movi @a3, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
                         a4 = 0
                         invoke fill_grant
                         t0 = mem64[stack + frame.gcnt]
