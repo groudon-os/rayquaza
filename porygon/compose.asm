@@ -12,6 +12,7 @@ import "l0/errors.asm" as err
 import "std/mem.asm" as mem
 import "std/gfx/blit.asm" as blit
 import "std/gfx/png.asm" as png
+import "std/gfx/qoi.asm" as qoi
 import "user/lib/system_calls.asm" as usys
 import "user/lib/grd1.asm" as grd1
 import "user/lib/gfx/math.asm" as math
@@ -19,6 +20,7 @@ import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surface
 import "user/lib/gfx/blur_shadow.asm" as effects
 import "user/lib/gfx/vector.asm" as vector
+import "user/lib/gfx/jpeg.asm" as jpeg
 import "user/lib/rayquaza/protocol.asm" as proto
 import "user/lib/rayquaza/runtime.asm" as rt
 import "user/rayquaza/porygon/state.asm" as pstate
@@ -27,10 +29,12 @@ import "user/rayquaza/porygon/state.asm" as pstate
 // Constants
 // ============================================================================
 
-BLUR_SCRATCH_PX        = 8192       // 32 KiB scratch row (covers up to 8K displays)
-CURSOR_SCRATCH_BYTES   = 524288     // 512 KiB temporary VMO for GVEC cursor rasterization
-CURSOR_CACHE_SLOTS     = 8          // Up to 8 cached cursor sprites at live scale_q16
-RETRY_DELAY_NS         = 8000000    // 8 ms retry timer on ERR_AGAIN backpressure
+BLUR_SCRATCH_PX          = 8192       // 32 KiB scratch row (covers up to 8K displays)
+CURSOR_SCRATCH_BYTES     = 524288     // 512 KiB temporary VMO for GVEC cursor rasterization
+CURSOR_CACHE_SLOTS       = 8          // Up to 8 cached cursor sprites at live scale_q16
+RETRY_DELAY_NS           = 8000000    // 8 ms retry timer on ERR_AGAIN backpressure
+WALLPAPER_MAX_DIM        = 4096       // Maximum supported bitmap wallpaper dimension (W or H)
+WALLPAPER_GVEC_HEADROOM  = 2097152    // 2 MiB parser/rasterizer headroom beyond GVEC stage buffer
 
 // ============================================================================
 // Machine-Checked Routine Contracts
@@ -44,11 +48,59 @@ contract grd1_find
     stack_net 0
 end
 
+contract blit_rgba_cover_to_wallpaper
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 384
+    stack_net 0
+end
+
 contract decode_png_to_wallpaper
     inputs    abi.arg0, abi.arg1
     outputs   abi.ret0
     clobbers  abi.volatile_gp, flags
-    stack_max 800
+    stack_max 768
+    stack_net 0
+end
+
+contract decode_qoi_to_wallpaper
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 768
+    stack_net 0
+end
+
+contract decode_bmp_to_wallpaper
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 640
+    stack_net 0
+end
+
+contract decode_gvec_to_wallpaper
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 6528
+    stack_net 0
+end
+
+contract decode_jpeg_to_wallpaper
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 1536
+    stack_net 0
+end
+
+contract decode_image_to_wallpaper
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 6528
     stack_net 0
 end
 
@@ -64,7 +116,7 @@ contract load_builtin_wallpaper
     inputs    abi.arg0
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 832
+    stack_max 6656
     stack_net 0
 end
 
@@ -72,7 +124,7 @@ contract load_wallpaper_for_theme
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 832
+    stack_max 6656
     stack_net 0
 end
 
@@ -80,7 +132,7 @@ contract load_custom_wallpaper
     inputs    abi.arg0, abi.arg1
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 896
+    stack_max 6656
     stack_net 0
 end
 
@@ -310,6 +362,355 @@ region text, align=16
             ret
         end
 
+    // blit_rgba_cover_to_wallpaper(rgba_va: *const u8, img_w: u64, img_h: u64)
+    // Aspect-preserving Cover/Zoom center-crop + 2x2 integer bilinear RGBA8 -> ARGB8888,
+    // with a zero-softening fast 1:1 path when img_w == screen_w && img_h == screen_h.
+    align 4
+    blit_rgba_cover_to_wallpaper:
+        do
+            let rgba_va @ abi.s0, img_w @ abi.s1, img_h @ abi.s2, scr_w @ abi.s3, scr_h @ abi.s4, wp_va @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+
+            if a0 == 0 then
+                ret
+            end
+            if a1 == 0 then
+                ret
+            end
+            if a2 == 0 then
+                ret
+            end
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(start_x: i64, start_y: i64, step_q16: u64, img_w_m1: u64, img_h_m1: u64, img_w_m1_q16: i64, img_h_m1_q16: i64, dst_y: u64, dst_x: u64, acc_y: i64, acc_x: i64, row0: u64, row1: u64, dst_row: u64, fy: u64, ify: u64), align 16
+                rgba_va := a0
+                img_w := a1
+                img_h := a2
+
+                addr @t0, pstate.comp
+                scr_w:32 = mem32[t0 + pstate.CompositorState.screen_w]
+                scr_h:32 = mem32[t0 + pstate.CompositorState.screen_h]
+                wp_va = mem64[t0 + pstate.CompositorState.wallpaper_va]
+                if wp_va == 0 then
+                    goto .done
+                end
+                if scr_w == 0 then
+                    goto .done
+                end
+                if scr_h == 0 then
+                    goto .done
+                end
+
+                // Fast exact 1:1 path when source matches display dimensions (zero bilinear softening)
+                if img_w == scr_w then
+                    if img_h == scr_h then
+                        a2 := scr_w
+                        a2 *= scr_h
+                        a2 <<= 2
+                        a3 = 0
+                        movi @a4, 0x0000FF00
+                        movi @a5, 0xFF000000
+                        while a3 <u a2 do
+                            t0:32 = mem32[rgba_va + a3]
+                            a0 := t0
+                            a0 &= 0xFF
+                            a0 <<= 16               // R << 16
+                            a1 := t0
+                            a1 &= a4                // G << 8
+                            a0 |= a1
+                            t0 >>= 16
+                            t0 &= 0xFF              // B
+                            a0 |= t0
+                            a0 |= a5                // 0xFFRRGGBB
+                            mem32[wp_va + a3] = a0:32
+                            a3 += 4
+                        end
+                        goto .done
+                    end
+                end
+
+                // Precompute clamped source bounds (img_w - 1, img_h - 1, and Q16.16 equivalents)
+                t0 := img_w
+                t0 -= 1
+                mem64[stack + frame.img_w_m1] = t0
+                t0 <<= 16
+                mem64[stack + frame.img_w_m1_q16] = t0
+
+                t0 := img_h
+                t0 -= 1
+                mem64[stack + frame.img_h_m1] = t0
+                t0 <<= 16
+                mem64[stack + frame.img_h_m1_q16] = t0
+
+                // Compare img_w * scr_h vs scr_w * img_h for aspect-preserving Cover crop
+                a2 := img_w
+                a2 *= scr_h                         // img_w * scr_h
+                a4 := scr_w
+                a4 *= img_h                         // scr_w * img_h
+                if a2 >u a4 then
+                    // Source wider than screen (e.g. 16:9 on 4:3): keep full height, center-crop width
+                    a0 := img_h
+                    a0 <<= 16
+                    a1 := scr_h
+                    invoke math.divide_unsigned_64
+                    mem64[stack + frame.step_q16] = r0
+
+                    t0 := r0
+                    t0 *= scr_w
+                    t1 := img_w
+                    t1 <<= 16
+                    if t1 >u t0 then
+                        t1 -= t0
+                        t1 >>= 1
+                    else
+                        t1 = 0
+                    end
+                    // Pixel-center alignment: half_off = (step >> 1) - 32768 (signed i64)
+                    a0 := r0
+                    a0 >>= 1
+                    movi @a1, 32768
+                    a0 -= a1
+                    t1 += a0
+                    mem64[stack + frame.start_x] = t1
+                    mem64[stack + frame.start_y] = a0
+                else
+                    // Source taller or equal aspect (e.g. 16:9 on 16:9 or 4:3 on 16:9):
+                    // keep full width, center-crop height
+                    a0 := img_w
+                    a0 <<= 16
+                    a1 := scr_w
+                    invoke math.divide_unsigned_64
+                    mem64[stack + frame.step_q16] = r0
+
+                    t0 := r0
+                    t0 *= scr_h
+                    t1 := img_h
+                    t1 <<= 16
+                    if t1 >u t0 then
+                        t1 -= t0
+                        t1 >>= 1
+                    else
+                        t1 = 0
+                    end
+                    // Pixel-center alignment: half_off = (step >> 1) - 32768 (signed i64)
+                    a0 := r0
+                    a0 >>= 1
+                    movi @a1, 32768
+                    a0 -= a1
+                    mem64[stack + frame.start_x] = a0
+                    t1 += a0
+                    mem64[stack + frame.start_y] = t1
+                end
+
+                t0 = mem64[stack + frame.start_y]
+                mem64[stack + frame.acc_y] = t0
+                t0 = 0
+                mem64[stack + frame.dst_y] = t0
+                while t0 <u scr_h do
+                    // Clamp acc_y (signed i64) to [0, (img_h - 1) << 16]
+                    a0 = mem64[stack + frame.acc_y]
+                    if a0 <s 0 then
+                        a0 = 0
+                    end
+                    a2 = mem64[stack + frame.img_h_m1_q16]
+                    if a0 >s a2 then
+                        a0 := a2
+                    end
+
+                    a1 := a0
+                    a1 >>= 16                       // sy
+                    a3 := a1
+                    a3 += 1
+                    a2 = mem64[stack + frame.img_h_m1]
+                    if a3 >u a2 then
+                        a3 := a2                    // sy1 = min(sy + 1, img_h - 1)
+                    end
+                    a0 >>= 8
+                    a0 &= 0xFF
+                    mem64[stack + frame.fy] = a0
+                    a4 = 256
+                    a4 -= a0
+                    mem64[stack + frame.ify] = a4
+
+                    // row0 = rgba_va + sy * img_w * 4, row1 = rgba_va + sy1 * img_w * 4
+                    a1 *= img_w
+                    a1 <<= 2
+                    a1 += rgba_va
+                    mem64[stack + frame.row0] = a1
+                    a3 *= img_w
+                    a3 <<= 2
+                    a3 += rgba_va
+                    mem64[stack + frame.row1] = a3
+
+                    // dst_row = wp_va + dst_y * scr_w * 4
+                    a4 = mem64[stack + frame.dst_y]
+                    a4 *= scr_w
+                    a4 <<= 2
+                    a4 += wp_va
+                    mem64[stack + frame.dst_row] = a4
+
+                    a5 = mem64[stack + frame.start_x]   // acc_x (signed i64)
+                    a2 = 0                              // dst_x
+                    mem64[stack + frame.dst_x] = a2
+                    while a2 <u scr_w do
+                        mem64[stack + frame.acc_x] = a5
+
+                        // Clamp acc_x (signed i64) to [0, (img_w - 1) << 16]
+                        a0 := a5
+                        if a0 <s 0 then
+                            a0 = 0
+                        end
+                        a1 = mem64[stack + frame.img_w_m1_q16]
+                        if a0 >s a1 then
+                            a0 := a1
+                        end
+
+                        t0 := a0
+                        t0 >>= 16                       // sx
+                        t1 := t0
+                        t1 += 1
+                        a1 = mem64[stack + frame.img_w_m1]
+                        if t1 >u a1 then
+                            t1 := a1                    // sx1 = min(sx + 1, img_w - 1)
+                        end
+                        t0 <<= 2                        // off0 = sx * 4
+                        t1 <<= 2                        // off1 = sx1 * 4
+
+                        a3 := a0
+                        a3 >>= 8
+                        a3 &= 0xFF                      // fx
+                        a4 = 256
+                        a4 -= a3                        // ifx
+
+                        // ---- Red channel (byte 0) ----
+                        a0 = mem64[stack + frame.row0]
+                        a1:32 = mem32[a0 + t0]
+                        a1 &= 0xFF
+                        a1 *= a4
+                        a5:32 = mem32[a0 + t1]
+                        a5 &= 0xFF
+                        a5 *= a3
+                        a1 += a5
+                        a1 += 128
+                        a1 >>= 8                        // r_top
+                        a5 = mem64[stack + frame.ify]
+                        a1 *= a5
+
+                        a0 = mem64[stack + frame.row1]
+                        a5:32 = mem32[a0 + t0]
+                        a5 &= 0xFF
+                        a5 *= a4
+                        a2:32 = mem32[a0 + t1]
+                        a2 &= 0xFF
+                        a2 *= a3
+                        a5 += a2
+                        a5 += 128
+                        a5 >>= 8                        // r_bot
+                        a2 = mem64[stack + frame.fy]
+                        a5 *= a2
+                        a1 += a5
+                        a1 += 128
+                        a1 >>= 8
+                        a1 <<= 16
+                        movi @a2, 0xFF000000
+                        a1 |= a2                        // packed = 0xFFRR0000
+
+                        // ---- Green channel (byte 1) ----
+                        a0 = mem64[stack + frame.row0]
+                        a2:32 = mem32[a0 + t0]
+                        a2 >>= 8
+                        a2 &= 0xFF
+                        a2 *= a4
+                        a5:32 = mem32[a0 + t1]
+                        a5 >>= 8
+                        a5 &= 0xFF
+                        a5 *= a3
+                        a2 += a5
+                        a2 += 128
+                        a2 >>= 8                        // g_top
+                        a5 = mem64[stack + frame.ify]
+                        a2 *= a5
+
+                        a0 = mem64[stack + frame.row1]
+                        a5:32 = mem32[a0 + t0]
+                        a5 >>= 8
+                        a5 &= 0xFF
+                        a5 *= a4
+                        a0:32 = mem32[a0 + t1]
+                        a0 >>= 8
+                        a0 &= 0xFF
+                        a0 *= a3
+                        a5 += a0
+                        a5 += 128
+                        a5 >>= 8                        // g_bot
+                        a0 = mem64[stack + frame.fy]
+                        a5 *= a0
+                        a2 += a5
+                        a2 += 128
+                        a2 >>= 8
+                        a2 <<= 8
+                        a1 |= a2                        // packed |= GG00
+
+                        // ---- Blue channel (byte 2) ----
+                        a0 = mem64[stack + frame.row0]
+                        a2:32 = mem32[a0 + t0]
+                        a2 >>= 16
+                        a2 &= 0xFF
+                        a2 *= a4
+                        a5:32 = mem32[a0 + t1]
+                        a5 >>= 16
+                        a5 &= 0xFF
+                        a5 *= a3
+                        a2 += a5
+                        a2 += 128
+                        a2 >>= 8                        // b_top
+                        a5 = mem64[stack + frame.ify]
+                        a2 *= a5
+
+                        a0 = mem64[stack + frame.row1]
+                        a5:32 = mem32[a0 + t0]
+                        a5 >>= 16
+                        a5 &= 0xFF
+                        a5 *= a4
+                        a0:32 = mem32[a0 + t1]
+                        a0 >>= 16
+                        a0 &= 0xFF
+                        a0 *= a3
+                        a5 += a0
+                        a5 += 128
+                        a5 >>= 8                        // b_bot
+                        a0 = mem64[stack + frame.fy]
+                        a5 *= a0
+                        a2 += a5
+                        a2 += 128
+                        a2 >>= 8
+                        a1 |= a2                        // packed = 0xFFRRGGBB
+
+                        a0 = mem64[stack + frame.dst_row]
+                        a2 = mem64[stack + frame.dst_x]
+                        mem32[a0 + a2 * 4] = a1:32
+
+                        a5 = mem64[stack + frame.acc_x]
+                        a0 = mem64[stack + frame.step_q16]
+                        a5 += a0
+                        a2 += 1
+                        mem64[stack + frame.dst_x] = a2
+                    end
+
+                    t0 = mem64[stack + frame.acc_y]
+                    t1 = mem64[stack + frame.step_q16]
+                    t0 += t1
+                    mem64[stack + frame.acc_y] = t0
+                    t0 = mem64[stack + frame.dst_y]
+                    t0 += 1
+                    mem64[stack + frame.dst_y] = t0
+                end
+
+            .done:
+            end
+            ret
+        end
+
     // decode_png_to_wallpaper(png_ptr, png_len) -> ret0 = 1 ok, 0 failed
     align 4
     decode_png_to_wallpaper:
@@ -327,7 +728,7 @@ region text, align=16
                 ret
             end
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rgba_sz: u64, scr_sz: u64, img_w: u64, img_h: u64, scr_w: u64, scr_h: u64, dst_y: u64, dst_x: u64, src_y: u64, ok: u64, crop_x: u64, crop_y: u64, step_x: u64, step_y: u64, row0: u64, row1: u64, fy: u64, ify: u64, acc_y: u64, dst_row: u64, img_w_m1: u64, pinfo: u8[png.PngInfo.SIZE + 4], pscr: u8[png.PngScratch.SIZE]), align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rgba_sz: u64, scr_sz: u64, ok: u64, pinfo: u8[png.PngInfo.SIZE + 4], pscr: u8[png.PngScratch.SIZE]), align 16
                 png_p := a0
                 png_l := a1
                 rgba_vmo = 0
@@ -368,7 +769,6 @@ region text, align=16
                 t0 |= t1
                 t1 = mem8[png_p + 19]
                 t0 |= t1
-                mem64[stack + frame.img_w] = t0
 
                 a0 = mem8[png_p + 20]
                 a0 <<= 24
@@ -380,7 +780,6 @@ region text, align=16
                 a0 |= t1
                 t1 = mem8[png_p + 23]
                 a0 |= t1
-                mem64[stack + frame.img_h] = a0
 
                 if t0 == 0 then
                     goto .cleanup
@@ -453,295 +852,25 @@ region text, align=16
                     goto .cleanup
                 end
 
-                // Aspect-preserving Cover/Zoom center-crop + 2x2 integer bilinear RGBA -> ARGB8888
-                addr @t0, pstate.comp
-                a0:32 = mem32[t0 + pstate.CompositorState.screen_w]
-                a1:32 = mem32[t0 + pstate.CompositorState.screen_h]
-                mem64[stack + frame.scr_w] = a0
-                mem64[stack + frame.scr_h] = a1
-
                 addr_stack @t0, frame.pinfo
-                a0:32 = mem32[t0 + png.PngInfo.width]
-                a1:32 = mem32[t0 + png.PngInfo.height]
-                mem64[stack + frame.img_w] = a0
-                mem64[stack + frame.img_h] = a1
-                if a0 >u 0 then
-                    t1 := a0
-                    t1 -= 1
-                else
-                    t1 = 0
+                a1:32 = mem32[t0 + png.PngInfo.width]
+                a2:32 = mem32[t0 + png.PngInfo.height]
+                if a1 == 0 then
+                    goto .cleanup
                 end
-                mem64[stack + frame.img_w_m1] = t1
-
-                // Compare img_w * scr_h vs scr_w * img_h for Cover crop
-                a2 = mem64[stack + frame.img_w]
-                a3 = mem64[stack + frame.scr_h]
-                a2 *= a3                        // img_w * scr_h
-                a4 = mem64[stack + frame.scr_w]
-                a5 = mem64[stack + frame.img_h]
-                a4 *= a5                        // scr_w * img_h
-                if a2 >u a4 then
-                    // Source wider than screen (e.g. 16:9 on 4:3): keep full height, crop width centered
-                    a0 := a4                    // img_h * scr_w
-                    a1 = mem64[stack + frame.scr_h]
-                    invoke math.divide_unsigned_64
-                    if r0 == 0 then
-                        r0 = 1
-                    end
-                    a2 = mem64[stack + frame.img_w]
-                    if r0 >u a2 then
-                        r0 := a2
-                    end
-                    // crop_x = (img_w - crop_w) >> 1
-                    t0 := a2
-                    t0 -= r0
-                    t0 >>= 1
-                    t0 <<= 16
-                    mem64[stack + frame.crop_x] = t0
-                    t0 = 0
-                    mem64[stack + frame.crop_y] = t0
-                    // step_x = (crop_w << 16) / scr_w
-                    a0 := r0
-                    a0 <<= 16
-                    a1 = mem64[stack + frame.scr_w]
-                    invoke math.divide_unsigned_64
-                    mem64[stack + frame.step_x] = r0
-                    // step_y = (img_h << 16) / scr_h
-                    a0 = mem64[stack + frame.img_h]
-                    a0 <<= 16
-                    a1 = mem64[stack + frame.scr_h]
-                    invoke math.divide_unsigned_64
-                    mem64[stack + frame.step_y] = r0
-                else
-                    // Source taller or equal aspect ratio: keep full width, crop height centered
-                    a0 := a2                    // img_w * scr_h
-                    a1 = mem64[stack + frame.scr_w]
-                    invoke math.divide_unsigned_64
-                    if r0 == 0 then
-                        r0 = 1
-                    end
-                    a2 = mem64[stack + frame.img_h]
-                    if r0 >u a2 then
-                        r0 := a2
-                    end
-                    // crop_y = (img_h - crop_h) >> 1
-                    t0 = 0
-                    mem64[stack + frame.crop_x] = t0
-                    t0 := a2
-                    t0 -= r0
-                    t0 >>= 1
-                    t0 <<= 16
-                    mem64[stack + frame.crop_y] = t0
-                    // step_x = (img_w << 16) / scr_w
-                    a0 = mem64[stack + frame.img_w]
-                    a0 <<= 16
-                    a1 = mem64[stack + frame.scr_w]
-                    invoke math.divide_unsigned_64
-                    mem64[stack + frame.step_x] = r0
-                    // step_y = (crop_h << 16) / scr_h
-                    a0 := r0
-                    a0 <<= 16
-                    a1 = mem64[stack + frame.scr_h]
-                    invoke math.divide_unsigned_64
-                    mem64[stack + frame.step_y] = r0
+                if a2 == 0 then
+                    goto .cleanup
+                end
+                t1 := a1
+                t1 *= a2
+                t1 <<= 2
+                t0 = mem64[stack + frame.rgba_sz]
+                if t1 >u t0 then
+                    goto .cleanup
                 end
 
-                t0 = mem64[stack + frame.crop_y]
-                mem64[stack + frame.acc_y] = t0
-                t0 = 0
-                mem64[stack + frame.dst_y] = t0
-                t1 = mem64[stack + frame.scr_h]
-                while t0 <u t1 do
-                    // sy = acc_y >> 16, fy = (acc_y >> 8) & 0xFF, ify = 256 - fy
-                    a0 = mem64[stack + frame.acc_y]
-                    a1 := a0
-                    a1 >>= 16                   // sy
-                    a2 = mem64[stack + frame.img_h]
-                    if a2 >u 0 then
-                        a2 -= 1
-                    end
-                    if a1 >u a2 then
-                        a1 := a2
-                    end
-                    a3 := a1
-                    a3 += 1
-                    if a3 >u a2 then
-                        a3 := a2
-                    end                         // sy1 = min(sy + 1, img_h - 1)
-                    a0 >>= 8
-                    a0 &= 0xFF
-                    mem64[stack + frame.fy] = a0
-                    a4 = 256
-                    a4 -= a0
-                    mem64[stack + frame.ify] = a4
-
-                    // row0 = rgba_va + sy * img_w * 4, row1 = rgba_va + sy1 * img_w * 4
-                    a5 = mem64[stack + frame.img_w]
-                    a1 *= a5
-                    a1 <<= 2
-                    a1 += rgba_va
-                    mem64[stack + frame.row0] = a1
-                    a3 *= a5
-                    a3 <<= 2
-                    a3 += rgba_va
-                    mem64[stack + frame.row1] = a3
-
-                    // dst_row = wallpaper_va + dst_y * scr_w * 4
-                    addr @a2, pstate.comp
-                    a3 = mem64[a2 + pstate.CompositorState.wallpaper_va]
-                    a4 = mem64[stack + frame.dst_y]
-                    a5 = mem64[stack + frame.scr_w]
-                    a4 *= a5
-                    a4 <<= 2
-                    a3 += a4
-                    mem64[stack + frame.dst_row] = a3
-
-                    a5 = mem64[stack + frame.crop_x]   // acc_x_q16
-                    a2 = 0                             // dx
-                    mem64[stack + frame.dst_x] = a2
-                    a1 = mem64[stack + frame.scr_w]
-                    while a2 <u a1 do
-                        // sx = acc_x >> 16, sx1 = min(sx + 1, img_w - 1)
-                        t0 := a5
-                        t0 >>= 16
-                        a0 = mem64[stack + frame.img_w_m1]
-                        if t0 >u a0 then
-                            t0 := a0
-                        end
-                        t1 := t0
-                        t1 += 1
-                        if t1 >u a0 then
-                            t1 := a0
-                        end
-                        t0 <<= 2                       // off0 = sx * 4
-                        t1 <<= 2                       // off1 = sx1 * 4
-
-                        // fx = (acc_x >> 8) & 0xFF, ifx = 256 - fx
-                        a3 := a5
-                        a3 >>= 8
-                        a3 &= 0xFF                     // fx
-                        a4 = 256
-                        a4 -= a3                       // ifx
-
-                        // Save acc_x in src_y local; load 4 RGBA u32 corners (little-endian: R=0..7, G=8..15, B=16..23)
-                        mem64[stack + frame.src_y] = a5
-
-                        // ---- Red channel (byte 0) ----
-                        a0 = mem64[stack + frame.row0]
-                        a1:32 = mem32[a0 + t0]
-                        a1 &= 0xFF
-                        a1 *= a4
-                        a5:32 = mem32[a0 + t1]
-                        a5 &= 0xFF
-                        a5 *= a3
-                        a1 += a5
-                        a1 >>= 8                       // r_top
-                        a5 = mem64[stack + frame.ify]
-                        a1 *= a5
-
-                        a0 = mem64[stack + frame.row1]
-                        a5:32 = mem32[a0 + t0]
-                        a5 &= 0xFF
-                        a5 *= a4
-                        a2:32 = mem32[a0 + t1]
-                        a2 &= 0xFF
-                        a2 *= a3
-                        a5 += a2
-                        a5 >>= 8                       // r_bot
-                        a2 = mem64[stack + frame.fy]
-                        a5 *= a2
-                        a1 += a5
-                        a1 >>= 8
-                        a1 <<= 16
-                        movi @a2, 0xFF000000
-                        a1 |= a2                       // packed = 0xFFRR0000
-
-                        // ---- Green channel (byte 1) ----
-                        a0 = mem64[stack + frame.row0]
-                        a2:32 = mem32[a0 + t0]
-                        a2 >>= 8
-                        a2 &= 0xFF
-                        a2 *= a4
-                        a5:32 = mem32[a0 + t1]
-                        a5 >>= 8
-                        a5 &= 0xFF
-                        a5 *= a3
-                        a2 += a5
-                        a2 >>= 8                       // g_top
-                        a5 = mem64[stack + frame.ify]
-                        a2 *= a5
-
-                        a0 = mem64[stack + frame.row1]
-                        a5:32 = mem32[a0 + t0]
-                        a5 >>= 8
-                        a5 &= 0xFF
-                        a5 *= a4
-                        a0:32 = mem32[a0 + t1]
-                        a0 >>= 8
-                        a0 &= 0xFF
-                        a0 *= a3
-                        a5 += a0
-                        a5 >>= 8                       // g_bot
-                        a0 = mem64[stack + frame.fy]
-                        a5 *= a0
-                        a2 += a5
-                        a2 >>= 8
-                        a2 <<= 8
-                        a1 |= a2                       // packed |= GG00
-
-                        // ---- Blue channel (byte 2) ----
-                        a0 = mem64[stack + frame.row0]
-                        a2:32 = mem32[a0 + t0]
-                        a2 >>= 16
-                        a2 &= 0xFF
-                        a2 *= a4
-                        a5:32 = mem32[a0 + t1]
-                        a5 >>= 16
-                        a5 &= 0xFF
-                        a5 *= a3
-                        a2 += a5
-                        a2 >>= 8                       // b_top
-                        a5 = mem64[stack + frame.ify]
-                        a2 *= a5
-
-                        a0 = mem64[stack + frame.row1]
-                        a5:32 = mem32[a0 + t0]
-                        a5 >>= 16
-                        a5 &= 0xFF
-                        a5 *= a4
-                        a0:32 = mem32[a0 + t1]
-                        a0 >>= 16
-                        a0 &= 0xFF
-                        a0 *= a3
-                        a5 += a0
-                        a5 >>= 8                       // b_bot
-                        a0 = mem64[stack + frame.fy]
-                        a5 *= a0
-                        a2 += a5
-                        a2 >>= 8
-                        a1 |= a2                       // packed = 0xFFRRGGBB
-
-                        a0 = mem64[stack + frame.dst_row]
-                        a2 = mem64[stack + frame.dst_x]
-                        mem32[a0 + a2 * 4] = a1:32
-
-                        a5 = mem64[stack + frame.src_y]
-                        a0 = mem64[stack + frame.step_x]
-                        a5 += a0
-                        a2 += 1
-                        mem64[stack + frame.dst_x] = a2
-                        a1 = mem64[stack + frame.scr_w]
-                    end
-
-                    t0 = mem64[stack + frame.acc_y]
-                    t1 = mem64[stack + frame.step_y]
-                    t0 += t1
-                    mem64[stack + frame.acc_y] = t0
-                    t0 = mem64[stack + frame.dst_y]
-                    t0 += 1
-                    mem64[stack + frame.dst_y] = t0
-                    t1 = mem64[stack + frame.scr_h]
-                end
+                a0 := rgba_va
+                invoke blit_rgba_cover_to_wallpaper
 
                 t0 = 1
                 mem64[stack + frame.ok] = t0
@@ -759,6 +888,748 @@ region text, align=16
 
                 r0 = mem64[stack + frame.ok]
             end
+            ret
+        end
+
+    // decode_qoi_to_wallpaper(qoi_ptr, qoi_len) -> ret0 = 1 ok, 0 failed
+    align 4
+    decode_qoi_to_wallpaper:
+        do
+            let qoi_p @ abi.s0, qoi_l @ abi.s1, rgba_vmo @ abi.s2, rgba_va @ abi.s3
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            if a0 == 0 then
+                r0 = 0
+                ret
+            end
+            if a1 <u 22 then
+                r0 = 0
+                ret
+            end
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, locals(rgba_sz: u64, img_w: u64, img_h: u64, ok: u64, qinfo: u8[qoi.QoiInfo.SIZE + 4]), align 16
+                qoi_p := a0
+                qoi_l := a1
+                rgba_vmo = 0
+                rgba_va = 0
+                t0 = 0
+                mem64[stack + frame.rgba_sz] = t0
+                mem64[stack + frame.ok] = t0
+
+                a0 := qoi_p
+                a1 := qoi_l
+                addr_stack @a2, frame.qinfo
+                invoke qoi.decode_header
+                if r0 == 0 then
+                    goto .cleanup
+                end
+
+                addr_stack @t0, frame.qinfo
+                a0:32 = mem32[t0 + qoi.QoiInfo.width]
+                a1:32 = mem32[t0 + qoi.QoiInfo.height]
+                if a0 == 0 then
+                    goto .cleanup
+                end
+                if a1 == 0 then
+                    goto .cleanup
+                end
+                movi @t1, WALLPAPER_MAX_DIM
+                if a0 >u t1 then
+                    goto .cleanup
+                end
+                if a1 >u t1 then
+                    goto .cleanup
+                end
+                mem64[stack + frame.img_w] = a0
+                mem64[stack + frame.img_h] = a1
+
+                // rgba_sz = align_up(w * h * 4, 4096)
+                t0 := a0
+                t0 *= a1
+                t0 <<= 2
+                t0 += 4095
+                movi @t1, typ.PAGE_MASK
+                t0 &= t1
+                mem64[stack + frame.rgba_sz] = t0
+
+                a0 := t0
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                rgba_va := r0
+                rgba_vmo := r1
+
+                a0 := qoi_p
+                a1 := qoi_l
+                a2 := rgba_va
+                a3 = mem64[stack + frame.rgba_sz]
+                addr_stack @a4, frame.qinfo
+                invoke qoi.decode_rgba8
+                if r0 == 0 then
+                    goto .cleanup
+                end
+
+                a0 := rgba_va
+                a1 = mem64[stack + frame.img_w]
+                a2 = mem64[stack + frame.img_h]
+                invoke blit_rgba_cover_to_wallpaper
+
+                t0 = 1
+                mem64[stack + frame.ok] = t0
+
+            .cleanup:
+                a0 := rgba_vmo
+                a1 := rgba_va
+                a2 = mem64[stack + frame.rgba_sz]
+                invoke pstate.unmap_and_close_vmo
+
+                r0 = mem64[stack + frame.ok]
+            end
+            ret
+        end
+
+    // decode_bmp_to_wallpaper(bmp_ptr, bmp_len) -> ret0 = 1 ok, 0 failed
+    // Supports uncompressed BI_RGB (0), 24-bit BGR and 32-bit BGRA, bottom-up (h > 0) and top-down (h < 0).
+    align 4
+    decode_bmp_to_wallpaper:
+        do
+            let src @ abi.s0, slen @ abi.s1, rgba_vmo @ abi.s2, rgba_va @ abi.s3, img_w @ abi.s4, img_h @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            if a0 == 0 then
+                r0 = 0
+                ret
+            end
+            if a1 <u 54 then
+                r0 = 0
+                ret
+            end
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rgba_sz: u64, pix_off: u64, bpp: u64, top_down: u64, row_bytes: u64, dst_y: u64, ok: u64), align 16
+                src := a0
+                slen := a1
+                rgba_vmo = 0
+                rgba_va = 0
+                t0 = 0
+                mem64[stack + frame.rgba_sz] = t0
+                mem64[stack + frame.ok] = t0
+
+                // Verify 'B' 'M' signature
+                t0 = mem8[src + 0]
+                if t0 ~= 'B' then
+                    goto .cleanup
+                end
+                t0 = mem8[src + 1]
+                if t0 ~= 'M' then
+                    goto .cleanup
+                end
+
+                // bfOffBits (+10: u32) must be >= 54 and <= slen
+                a0 := src
+                a1 = 10
+                invoke math.read_le32_u
+                if r0 <u 54 then
+                    goto .cleanup
+                end
+                if r0 >u slen then
+                    goto .cleanup
+                end
+                mem64[stack + frame.pix_off] = r0
+
+                // biSize (+14: u32) must be >= 40 and fit before bfOffBits
+                a0 := src
+                a1 = 14
+                invoke math.read_le32_u
+                if r0 <u 40 then
+                    goto .cleanup
+                end
+                t0 = mem64[stack + frame.pix_off]
+                t0 -= 14
+                if r0 >u t0 then
+                    goto .cleanup
+                end
+
+                // biWidth (+18: i32) must be in [1, WALLPAPER_MAX_DIM]
+                a0 := src
+                a1 = 18
+                invoke math.read_le32_u
+                t0 = sext32(r0)
+                if t0 <=s 0 then
+                    goto .cleanup
+                end
+                movi @t1, WALLPAPER_MAX_DIM
+                if t0 >u t1 then
+                    goto .cleanup
+                end
+                img_w := t0
+
+                // biHeight (+22: i32): > 0 bottom-up, < 0 top-down; |h| in [1, WALLPAPER_MAX_DIM]
+                a0 := src
+                a1 = 22
+                invoke math.read_le32_u
+                t0 = sext32(r0)
+                if t0 == 0 then
+                    goto .cleanup
+                end
+                if t0 <s 0 then
+                    t1 = 1
+                    mem64[stack + frame.top_down] = t1
+                    t1 = 0
+                    t1 -= t0
+                    t0 := t1
+                else
+                    t1 = 0
+                    mem64[stack + frame.top_down] = t1
+                end
+                movi @t1, WALLPAPER_MAX_DIM
+                if t0 >u t1 then
+                    goto .cleanup
+                end
+                img_h := t0
+
+                // biPlanes (+26: u16) == 1
+                a0 := src
+                a1 = 26
+                invoke math.read_le16_u
+                if r0 ~= 1 then
+                    goto .cleanup
+                end
+
+                // biBitCount (+28: u16) == 24 or 32
+                a0 := src
+                a1 = 28
+                invoke math.read_le16_u
+                if r0 ~= 24 then
+                    if r0 ~= 32 then
+                        goto .cleanup
+                    end
+                end
+                mem64[stack + frame.bpp] = r0
+
+                // biCompression (+30: u32) == 0 (BI_RGB uncompressed)
+                a0 := src
+                a1 = 30
+                invoke math.read_le32_u
+                if r0 ~= 0 then
+                    goto .cleanup
+                end
+
+                // Compute 4-byte padded BMP row stride & verify total pixel bytes fit in slen
+                t0 = mem64[stack + frame.bpp]
+                if t0 == 24 then
+                    t0 := img_w
+                    t1 := t0
+                    t1 <<= 1
+                    t0 += t1                        // img_w * 3
+                    t0 += 3
+                    t0 &= -4                        // align_up(img_w * 3, 4)
+                else
+                    t0 := img_w
+                    t0 <<= 2                        // img_w * 4
+                end
+                mem64[stack + frame.row_bytes] = t0
+
+                t1 := t0
+                t1 *= img_h                         // need_bytes
+                a0 = mem64[stack + frame.pix_off]
+                a0 += t1
+                if a0 >u slen then
+                    goto .cleanup
+                end
+
+                // Allocate temporary RGBA8 buffer (w * h * 4, page-aligned)
+                t0 := img_w
+                t0 *= img_h
+                t0 <<= 2
+                t0 += 4095
+                movi @t1, typ.PAGE_MASK
+                t0 &= t1
+                mem64[stack + frame.rgba_sz] = t0
+
+                a0 := t0
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                rgba_va := r0
+                rgba_vmo := r1
+
+                // Decode BMP rows into tightly packed RGBA8 (R, G, B, 255)
+                t0 = 0
+                mem64[stack + frame.dst_y] = t0
+                while t0 <u img_h do
+                    a0 := t0
+                    t1 = mem64[stack + frame.top_down]
+                    if t1 == 0 then
+                        a1 := img_h
+                        a1 -= 1
+                        a1 -= a0
+                        a0 := a1                    // bottom-up: src_y = img_h - 1 - dst_y
+                    end
+                    a1 = mem64[stack + frame.row_bytes]
+                    a0 *= a1
+                    a1 = mem64[stack + frame.pix_off]
+                    a0 += a1
+                    a0 += src                       // src_row
+
+                    a1 := t0
+                    a1 *= img_w
+                    a1 <<= 2
+                    a1 += rgba_va                   // dst_row
+
+                    a2 = 0                          // x
+                    t1 = mem64[stack + frame.bpp]
+                    if t1 == 24 then
+                        movi @a4, 0xFF000000
+                        while a2 <u img_w do
+                            t0 = mem8[a0 + 2]       // R
+                            t1 = mem8[a0 + 1]       // G
+                            t1 <<= 8
+                            t0 |= t1
+                            t1 = mem8[a0 + 0]       // B
+                            t1 <<= 16
+                            t0 |= t1
+                            t0 |= a4                // LE u32 0xFFBBGGRR = [R, G, B, 255]
+                            mem32[a1] = t0:32
+                            a0 += 3
+                            a1 += 4
+                            a2 += 1
+                        end
+                    else
+                        movi @a4, 0x0000FF00
+                        movi @a5, 0xFF000000
+                        while a2 <u img_w do
+                            t0:32 = mem32[a0]       // LE u32 0xAARRGGBB = [B, G, R, A]
+                            t1 := t0
+                            t1 >>= 16
+                            t1 &= 0xFF              // R
+                            a3 := t0
+                            a3 &= a4                // G << 8
+                            t1 |= a3
+                            t0 &= 0xFF
+                            t0 <<= 16               // B << 16
+                            t1 |= t0
+                            t1 |= a5                // LE u32 0xFFBBGGRR = [R, G, B, 255]
+                            mem32[a1] = t1:32
+                            a0 += 4
+                            a1 += 4
+                            a2 += 1
+                        end
+                    end
+
+                    t0 = mem64[stack + frame.dst_y]
+                    t0 += 1
+                    mem64[stack + frame.dst_y] = t0
+                end
+
+                a0 := rgba_va
+                a1 := img_w
+                a2 := img_h
+                invoke blit_rgba_cover_to_wallpaper
+
+                t0 = 1
+                mem64[stack + frame.ok] = t0
+
+            .cleanup:
+                a0 := rgba_vmo
+                a1 := rgba_va
+                a2 = mem64[stack + frame.rgba_sz]
+                invoke pstate.unmap_and_close_vmo
+
+                r0 = mem64[stack + frame.ok]
+            end
+            ret
+        end
+
+    // decode_gvec_to_wallpaper(gvec_ptr, gvec_len) -> ret0 = 1 ok, 0 failed
+    // Renders GVEC v1 directly onto wallpaper_va at native (screen_w, screen_h) over a solid theme backdrop.
+    align 4
+    decode_gvec_to_wallpaper:
+        do
+            let src @ abi.s0, slen @ abi.s1, scr_vmo @ abi.s2, scr_va @ abi.s3, scr_w @ abi.s4, scr_h @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            if a0 == 0 then
+                r0 = 0
+                ret
+            end
+            if a1 <u 8 then
+                r0 = 0
+                ret
+            end
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(scr_sz: u64, ok: u64, surf: u8[blit.BlitSurface.SIZE], spec: u8[vector.RenderSpec.SIZE]), align 16
+                src := a0
+                slen := a1
+                scr_vmo = 0
+                scr_va = 0
+                t0 = 0
+                mem64[stack + frame.scr_sz] = t0
+                mem64[stack + frame.ok] = t0
+
+                // Verify "gvec " or "gvec\t" prefix
+                t0 = mem8[src + 0]
+                if t0 ~= 'g' then
+                    goto .cleanup
+                end
+                t0 = mem8[src + 1]
+                if t0 ~= 'v' then
+                    goto .cleanup
+                end
+                t0 = mem8[src + 2]
+                if t0 ~= 'e' then
+                    goto .cleanup
+                end
+                t0 = mem8[src + 3]
+                if t0 ~= 'c' then
+                    goto .cleanup
+                end
+                t0 = mem8[src + 4]
+                if t0 ~= ' ' then
+                    if t0 ~= 9 then
+                        goto .cleanup
+                    end
+                end
+
+                addr @t0, pstate.comp
+                scr_w:32 = mem32[t0 + pstate.CompositorState.screen_w]
+                scr_h:32 = mem32[t0 + pstate.CompositorState.screen_h]
+                a1 = mem64[t0 + pstate.CompositorState.wallpaper_va]
+                if a1 == 0 then
+                    goto .cleanup
+                end
+                if scr_w == 0 then
+                    goto .cleanup
+                end
+                if scr_h == 0 then
+                    goto .cleanup
+                end
+                movi @t1, 8192
+                if scr_w >u t1 then
+                    goto .cleanup
+                end
+                if scr_h >u t1 then
+                    goto .cleanup
+                end
+                t0 := scr_w
+                t0 *= scr_h
+                movi @t1, 16777216
+                if t0 >u t1 then
+                    goto .cleanup
+                end
+
+                // scr_sz = align_up(scr_w * scr_h * 4 + WALLPAPER_GVEC_HEADROOM, 4096)
+                t0 <<= 2
+                movi @t1, WALLPAPER_GVEC_HEADROOM
+                t0 += t1
+                t0 += 4095
+                movi @t1, typ.PAGE_MASK
+                t0 &= t1
+                mem64[stack + frame.scr_sz] = t0
+
+                a0 := t0
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                scr_va := r0
+                scr_vmo := r1
+
+                // Initialize BlitSurface targeting wallpaper_va
+                addr @t0, pstate.comp
+                a1 = mem64[t0 + pstate.CompositorState.wallpaper_va]
+                addr_stack @a0, frame.surf
+                a2 := scr_w
+                a3 := scr_h
+                a4 := scr_w
+                invoke blit.surface_init
+
+                // Fill solid neutral/theme backdrop so transparent GVEC artwork renders cleanly
+                addr @t0, pstate.comp
+                t1:32 = mem32[t0 + pstate.CompositorState.theme]
+                if t1:32 == color.THEME_DARK then
+                    movi @a5, 0xFF1E222B
+                else
+                    movi @a5, 0xFFF4F5F7
+                end
+                addr_stack @a0, frame.surf
+                a1 = 0
+                a2 = 0
+                a3 := scr_w
+                a4 := scr_h
+                invoke blit.fill_rect
+
+                // Populate RenderSpec and render natively at (screen_w, screen_h)
+                addr_stack @t0, frame.spec
+                mem64[t0 + vector.RenderSpec.src_ptr] = src
+                mem64[t0 + vector.RenderSpec.src_len] = slen
+                mem64[t0 + vector.RenderSpec.scratch_ptr] = scr_va
+                t1 = mem64[stack + frame.scr_sz]
+                mem64[t0 + vector.RenderSpec.scratch_len] = t1
+                t1 = 0
+                mem32[t0 + vector.RenderSpec.dst_x] = t1:32
+                mem32[t0 + vector.RenderSpec.dst_y] = t1:32
+                mem32[t0 + vector.RenderSpec.dst_width] = scr_w:32
+                mem32[t0 + vector.RenderSpec.dst_height] = scr_h:32
+                mem32[t0 + vector.RenderSpec.tint_argb] = t1:32
+                mem32[t0 + vector.RenderSpec.flags] = t1:32
+                mem64[t0 + vector.RenderSpec.out_diag] = t1
+
+                addr_stack @a0, frame.surf
+                addr_stack @a1, frame.spec
+                invoke vector.render
+                if r0 == vector.ERR_OK then
+                    t0 = 1
+                    mem64[stack + frame.ok] = t0
+                end
+
+            .cleanup:
+                a0 := scr_vmo
+                a1 := scr_va
+                a2 = mem64[stack + frame.scr_sz]
+                invoke pstate.unmap_and_close_vmo
+
+                r0 = mem64[stack + frame.ok]
+            end
+            ret
+        end
+
+    // decode_jpeg_to_wallpaper(jpg_ptr, jpg_len) -> ret0 = 1 ok, 0 failed
+    // Decodes baseline (SOF0), sequential (SOF1), and progressive (SOF2) JPEG images at full native
+    // resolution (<= 4096x4096 1:1; > 4096 auto 2x downscale via jpeg.decode_rgba8).
+    align 4
+    decode_jpeg_to_wallpaper:
+        do
+            let jpg_p @ abi.s0, jpg_l @ abi.s1, rgba_vmo @ abi.s2, rgba_va @ abi.s3, scr_vmo @ abi.s4, scr_va @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            if a0 == 0 then
+                r0 = 0
+                ret
+            end
+            if a1 <u 16 then
+                r0 = 0
+                ret
+            end
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rgba_sz: u64, scr_sz: u64, ok: u64, jinfo: u8[jpeg.JpegInfo.SIZE], jscr: u8[jpeg.JpegScratch.SIZE]), align 16
+                jpg_p := a0
+                jpg_l := a1
+                rgba_vmo = 0
+                rgba_va = 0
+                scr_vmo = 0
+                scr_va = 0
+                t0 = 0
+                mem64[stack + frame.rgba_sz] = t0
+                mem64[stack + frame.scr_sz] = t0
+                mem64[stack + frame.ok] = t0
+
+                a0 := jpg_p
+                a1 := jpg_l
+                addr_stack @a2, frame.jinfo
+                invoke jpeg.probe
+                if r0 == 0 then
+                    goto .cleanup
+                end
+
+                // Compute output dimensions (1:1 up to 4096x4096; shift by 1 if >4096, by 2 if >8192)
+                addr_stack @t0, frame.jinfo
+                a0:32 = mem32[t0 + jpeg.JpegInfo.orig_width]
+                a1:32 = mem32[t0 + jpeg.JpegInfo.orig_height]
+                if a0 == 0 then
+                    goto .cleanup
+                end
+                if a1 == 0 then
+                    goto .cleanup
+                end
+                movi @t1, WALLPAPER_MAX_DIM
+                if a0 >u t1 then
+                    a0 += 1
+                    a0 >>= 1
+                    a1 += 1
+                    a1 >>= 1
+                elseif a1 >u t1 then
+                    a0 += 1
+                    a0 >>= 1
+                    a1 += 1
+                    a1 >>= 1
+                end
+                if a0 >u t1 then
+                    a0 += 1
+                    a0 >>= 1
+                    a1 += 1
+                    a1 >>= 1
+                elseif a1 >u t1 then
+                    a0 += 1
+                    a0 >>= 1
+                    a1 += 1
+                    a1 >>= 1
+                end
+
+                // rgba_sz = align_up(out_w * out_h * 4, 4096)
+                t0 := a0
+                t0 *= a1
+                t0 <<= 2
+                t0 += 4095
+                movi @t1, typ.PAGE_MASK
+                t0 &= t1
+                mem64[stack + frame.rgba_sz] = t0
+
+                // scr_sz = align_up(max(jinfo.scratch_needed, JPEG_SCRATCH_MIN), 4096)
+                addr_stack @t0, frame.jinfo
+                t0 = mem64[t0 + jpeg.JpegInfo.scratch_needed]
+                movi @t1, jpeg.JPEG_SCRATCH_MIN
+                if t0 <u t1 then
+                    t0 := t1
+                end
+                movi @t1, 67108864                  // 64 MiB safety cap on progressive scratch
+                if t0 >u t1 then
+                    goto .cleanup
+                end
+                t0 += 4095
+                movi @t1, typ.PAGE_MASK
+                t0 &= t1
+                mem64[stack + frame.scr_sz] = t0
+
+                a0 = mem64[stack + frame.rgba_sz]
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                rgba_va := r0
+                rgba_vmo := r1
+
+                a0 = mem64[stack + frame.scr_sz]
+                invoke rt.alloc_rw_vmo
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                scr_va := r0
+                scr_vmo := r1
+
+                addr_stack @t0, frame.jscr
+                mem64[t0 + jpeg.JpegScratch.buf] = scr_va
+                t1 = mem64[stack + frame.scr_sz]
+                mem64[t0 + jpeg.JpegScratch.cap] = t1
+
+                a0 := jpg_p
+                a1 := jpg_l
+                a2 := rgba_va
+                a3 = mem64[stack + frame.rgba_sz]
+                addr_stack @a4, frame.jinfo
+                addr_stack @a5, frame.jscr
+                invoke jpeg.decode_rgba8
+                if r0 == 0 then
+                    goto .cleanup
+                end
+
+                addr_stack @t0, frame.jinfo
+                a0 := rgba_va
+                a1:32 = mem32[t0 + jpeg.JpegInfo.width]
+                a2:32 = mem32[t0 + jpeg.JpegInfo.height]
+                invoke blit_rgba_cover_to_wallpaper
+
+                t0 = 1
+                mem64[stack + frame.ok] = t0
+
+            .cleanup:
+                a0 := scr_vmo
+                a1 := scr_va
+                a2 = mem64[stack + frame.scr_sz]
+                invoke pstate.unmap_and_close_vmo
+
+                a0 := rgba_vmo
+                a1 := rgba_va
+                a2 = mem64[stack + frame.rgba_sz]
+                invoke pstate.unmap_and_close_vmo
+
+                r0 = mem64[stack + frame.ok]
+            end
+            ret
+        end
+
+    // decode_image_to_wallpaper(data_ptr, data_len) -> ret0 = 1 ok, 0 failed
+    // Auto-detects format by magic bytes: PNG, JPEG, QOI, BMP, GVEC v1.
+    align 4
+    decode_image_to_wallpaper:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1, r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+
+            if a0 == 0 then
+                r0 = 0
+                ret
+            end
+            if a1 <u 8 then
+                r0 = 0
+                ret
+            end
+
+            t0 = mem8[a0 + 0]
+
+            // PNG: 89 'P' 'N' 'G'
+            if t0 == 0x89 then
+                t1 = mem8[a0 + 1]
+                if t1 == 'P' then
+                    t1 = mem8[a0 + 2]
+                    if t1 == 'N' then
+                        t1 = mem8[a0 + 3]
+                        if t1 == 'G' then
+                            tail_invoke decode_png_to_wallpaper
+                        end
+                    end
+                end
+            // QOI: 'q' 'o' 'i' 'f'
+            elseif t0 == 'q' then
+                t1 = mem8[a0 + 1]
+                if t1 == 'o' then
+                    t1 = mem8[a0 + 2]
+                    if t1 == 'i' then
+                        t1 = mem8[a0 + 3]
+                        if t1 == 'f' then
+                            tail_invoke decode_qoi_to_wallpaper
+                        end
+                    end
+                end
+            // BMP: 'B' 'M'
+            elseif t0 == 'B' then
+                t1 = mem8[a0 + 1]
+                if t1 == 'M' then
+                    tail_invoke decode_bmp_to_wallpaper
+                end
+            // GVEC v1: "gvec " or "gvec\t"
+            elseif t0 == 'g' then
+                t1 = mem8[a0 + 1]
+                if t1 == 'v' then
+                    t1 = mem8[a0 + 2]
+                    if t1 == 'e' then
+                        t1 = mem8[a0 + 3]
+                        if t1 == 'c' then
+                            t1 = mem8[a0 + 4]
+                            if t1 == ' ' then
+                                tail_invoke decode_gvec_to_wallpaper
+                            elseif t1 == 9 then
+                                tail_invoke decode_gvec_to_wallpaper
+                            end
+                        end
+                    end
+                end
+            // JPEG: 0xFF 0xD8 0xFF (baseline SOF0, sequential SOF1, progressive SOF2)
+            elseif t0 == 0xFF then
+                t1 = mem8[a0 + 1]
+                if t1 == 0xD8 then
+                    t1 = mem8[a0 + 2]
+                    if t1 == 0xFF then
+                        tail_invoke decode_jpeg_to_wallpaper
+                    end
+                end
+            end
+
+            r0 = 0
             ret
         end
 
@@ -819,7 +1690,7 @@ region text, align=16
                 if r0 ~= 0 then
                     a0 := r0
                     a1 := r1
-                    invoke decode_png_to_wallpaper
+                    invoke decode_image_to_wallpaper
                     if r0 ~= 0 then
                         goto .done
                     end
@@ -845,7 +1716,7 @@ region text, align=16
             tail_invoke load_builtin_wallpaper
         end
 
-    // load_custom_wallpaper(vmo_h, png_bytes) — maps RO PNG VmObj, decodes to wallpaper_va, unmaps & closes
+    // load_custom_wallpaper(vmo_h, img_bytes) — maps RO image VmObj, decodes PNG/QOI/BMP/GVEC to wallpaper_va, unmaps & closes
     align 4
     load_custom_wallpaper:
         do
@@ -860,7 +1731,7 @@ region text, align=16
                 plen := a1
                 va = 0
                 mbytes = 0
-                if plen <u 33 then
+                if plen <u 8 then
                     goto .done
                 end
                 movi @t0, 16777216          // 16 MiB sanity cap
@@ -886,7 +1757,7 @@ region text, align=16
 
                 a0 := va
                 a1 := plen
-                invoke decode_png_to_wallpaper
+                invoke decode_image_to_wallpaper
                 if r0 ~= 0 then
                     invoke pstate.mark_full_repaint
                 end
