@@ -44,7 +44,7 @@ MAX_DIRTY_RECTS        = 16
 CURSOR_LOGICAL_PT      = 24
 CURSOR_MAX_PX          = 96
 CURSOR_KIND_COUNT      = 14
-SHADOW_MARGIN_PT       = 28
+SHADOW_MARGIN_PT       = 36
 DOCK_CLEARANCE_PT      = 76
 CLIPBOARD_MAX_BYTES    = ipc.CHAN_MAX_MSG_BYTES - proto.Header.SIZE
 
@@ -231,8 +231,19 @@ struct CompositorState, layout=c
     drag_ghost_valid:    u32        // +0x28C  1 if drag ghost was drawn in last frame
     dock_slide_px:       i32        // +0x290  0 = visible, >0 = slid downward off bottom edge (px)
     dock_slide_target:   i32        // +0x294  target slide offset (px) for PROP_DOCK_SLIDE
+    // Wave P3-B: Outgoing workspace slide, overview exit/drag/kbd, resize halo cursor, FontService
+    prev_workspace:      u32        // +0x298  outgoing workspace during PROP_WS_SLIDE
+    overview_exiting:    u32        // +0x29C  1 while symmetric overview exit zoom is running
+    halo_cursor:         u32        // +0x2A0  resize cursor when hovering 8pt outer CSD halo (0 = none)
+    overview_hover_slot: i32        // +0x2A4  hovered or keyboard-selected slot in overview (-1 = none)
+    overview_drag_slot:  i32        // +0x2A8  slot being dragged onto workspace card in overview (-1 = none)
+    overview_drag_start_x: i32      // +0x2AC  pointer px X when overview drag began
+    overview_drag_start_y: i32      // +0x2B0  pointer px Y when overview drag began
+    overview_dragging:   u32        // +0x2B4  1 once overview drag exceeded threshold
+    font_ready:          u32        // +0x2B8  1 once FontService initialized from fonts.gfnt
+    _pad_p3b:            u32        // +0x2BC  8-byte tail alignment
 end
-assert CompositorState.SIZE == 0x298
+assert CompositorState.SIZE == 0x2C0
 assert CompositorState.ALIGN == 8
 
 // ============================================================================
@@ -943,7 +954,7 @@ region text, align=16
                 ret
             end
 
-            // Otherwise use hover surface's requested cursor_kind
+            // Otherwise use hover surface's requested cursor_kind, or 8pt outer resize halo cursor
             a0 = smem32[t0 + CompositorState.hover_slot]
             if a0 >=s 0 then
                 if a0 <s MAX_SURFACES then
@@ -957,6 +968,13 @@ region text, align=16
                         if r0 <u CURSOR_KIND_COUNT then
                             ret
                         end
+                    end
+                end
+            else
+                r0:32 = mem32[t0 + CompositorState.halo_cursor]
+                if r0 ~= 0 then
+                    if r0 <u CURSOR_KIND_COUNT then
+                        ret
                     end
                 end
             end
@@ -1274,6 +1292,18 @@ region text, align=16
                     invoke close_drag_handle
                 end
                 addr @t0, comp
+                t1:32 = mem32[t0 + CompositorState.overview_hover_slot]
+                if t1:32 == slot_i:32 then
+                    t1 = SLOT_NONE
+                    mem32[t0 + CompositorState.overview_hover_slot] = t1:32
+                end
+                t1:32 = mem32[t0 + CompositorState.overview_drag_slot]
+                if t1:32 == slot_i:32 then
+                    t1 = SLOT_NONE
+                    mem32[t0 + CompositorState.overview_drag_slot] = t1:32
+                    t1 = 0
+                    mem32[t0 + CompositorState.overview_dragging] = t1:32
+                end
                 t1 = 0
                 mem32[t0 + CompositorState.alttab_active] = t1:32
 

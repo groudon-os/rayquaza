@@ -31,6 +31,7 @@ import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surface
 import "user/lib/gfx/blur_shadow.asm" as effects
 import "user/lib/gfx/vector.asm" as vector
+import "user/lib/gfx/font.asm" as font
 import "user/lib/gfx/jpeg.asm" as jpeg
 import "user/lib/rayquaza/protocol.asm" as proto
 import "user/lib/rayquaza/client.asm" as window
@@ -2096,6 +2097,8 @@ region text, exec, align=16
             mem32[t0 + pstate.CompositorState.focused_slot] = t1:32
             mem32[t0 + pstate.CompositorState.hover_slot] = t1:32
             mem32[t0 + pstate.CompositorState.grab_slot] = t1:32
+            mem32[t0 + pstate.CompositorState.overview_hover_slot] = t1:32
+            mem32[t0 + pstate.CompositorState.overview_drag_slot] = t1:32
             movi @t1, 0xFFFFFFFF
             mem32[t0 + pstate.CompositorState.rendered_cursor_kind] = t1:32
             movi @t1, math.SCALE_ONE
@@ -2103,8 +2106,9 @@ region text, exec, align=16
             movi @t1, pstate.HOT_CORNER_DEFAULT
             mem32[t0 + pstate.CompositorState.hot_corners] = t1:32
 
-            // 2. Probe optional handles & create master Port
+            // 2. Probe optional handles, create master Port & init FontService from fonts.gfnt
             invoke init_optional_handles
+            invoke comp.init_font_service
 
             // 3. Bring up display scanout + backing VMOs
             invoke init_display
@@ -2224,6 +2228,7 @@ region text, exec, align=16
     emit surface.text
     emit effects.text
     emit vector.text
+    emit font.text
     emit jpeg.text
     emit window.text
     emit rt.text

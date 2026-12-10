@@ -9,6 +9,7 @@ import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
 import "user/lib/system_calls.asm" as usys
 import "user/lib/gfx/math.asm" as math
+import "user/lib/rayquaza/protocol.asm" as proto
 import "user/rayquaza/porygon/state.asm" as pstate
 
 // ============================================================================
@@ -90,7 +91,7 @@ contract tick
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 288
+    stack_max 640
     stack_net 0
 end
 
@@ -391,6 +392,41 @@ region text, align=16
                             mem32[t0 + pstate.CompositorState.overview_anim_q16] = cval:32
                             t1 = 1
                             mem64[stack + frame.need_full] = t1
+                            // If symmetric overview exit zoom just completed, finalize exit cleanly!
+                            t1:32 = mem32[tr + AnimTrack.active]
+                            if t1:32 == 0 then
+                                t1:32 = mem32[t0 + pstate.CompositorState.overview_exiting]
+                                if t1:32 ~= 0 then
+                                    t1 = 0
+                                    mem32[t0 + pstate.CompositorState.overview_active] = t1:32
+                                    mem32[t0 + pstate.CompositorState.overview_exiting] = t1:32
+                                    mem32[t0 + pstate.CompositorState.overview_dragging] = t1:32
+                                    t1 = pstate.SLOT_NONE
+                                    mem32[t0 + pstate.CompositorState.overview_hover_slot] = t1:32
+                                    mem32[t0 + pstate.CompositorState.overview_drag_slot] = t1:32
+                                    movi @t1, math.SCALE_ONE
+                                    mem32[t0 + pstate.CompositorState.overview_anim_q16] = t1:32
+                                    a1 = 0
+                                    while a1 <u pstate.MAX_SURFACES do
+                                        mem64[stack + frame.dock_dirty] = a1
+                                        a0 := a1
+                                        invoke pstate.slot_ptr
+                                        t1:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
+                                        if t1:32 >=u 2 then
+                                            t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                                            if t1:32 == proto.ROLE_WINDOW then
+                                                a0 := r0
+                                                invoke pstate.send_configure
+                                            end
+                                        end
+                                        a1 = mem64[stack + frame.dock_dirty]
+                                        a1 += 1
+                                    end
+                                    t1 = 0
+                                    mem64[stack + frame.dock_dirty] = t1
+                                    invoke pstate.broadcast_window_list
+                                end
+                            end
                         elseif prop == PROP_DOCK_SLIDE then
                             mem32[t0 + pstate.CompositorState.dock_slide_px] = cval:32
                             t1 = 1
