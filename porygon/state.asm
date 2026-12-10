@@ -246,8 +246,14 @@ struct CompositorState, layout=c
     cursor_anim_timer_id: u64       // +0x2C0  timer ID from SYS_PORT_TIMER (for immediate cancel on static switch)
     cursor_active_stride: u32       // +0x2C8  src_stride_px for active cursor (CURSOR_MAX_PX static, cpx animated)
     cursor_active_anim:  u32        // +0x2CC  1 while active cursor is animated (frame_count > 1)
+    // Wave 4A: Permanent default fallback font + live-swapped custom GFNT VMO tracking
+    default_font_ptr:    u64        // +0x2D0  pointer to bundled fonts.gfnt inside assets_va (kept forever)
+    default_font_len:    u64        // +0x2D8  byte length of bundled fonts.gfnt
+    custom_font_vmo:     u64        // +0x2E0  active live-swapped custom GFNT RO VmObj handle (0 if default)
+    custom_font_va:      u64        // +0x2E8  mapped RO VA of custom_font_vmo
+    custom_font_map_len: u64        // +0x2F0  page-aligned mapped length of custom_font_vmo
 end
-assert CompositorState.SIZE == 0x2D0
+assert CompositorState.SIZE == 0x2F8
 assert CompositorState.ALIGN == 8
 
 // ============================================================================

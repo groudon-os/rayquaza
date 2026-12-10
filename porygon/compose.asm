@@ -236,7 +236,15 @@ contract init_font_service
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 512
+    stack_max 1024
+    stack_net 0
+end
+
+contract apply_font_vmo
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 1280
     stack_net 0
 end
 
@@ -244,7 +252,7 @@ contract draw_label_centered
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 2304
+    stack_max 2560
     stack_net 0
 end
 
@@ -485,26 +493,122 @@ region text, align=16
     align 4
     init_font_service:
         do
+            let fptr @ abi.s0, flen @ abi.s1
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
-            frame save abi.lr, align 16
+            frame save abi.lr, abi.s0, abi.s1, align 16
                 addr @a0, name_fonts_gfnt
                 invoke grd1_find
                 if r0 ~= 0 then
                     if r1 >u 0 then
-                        a2 := r1
-                        a1 := r0
+                        fptr := r0
+                        flen := r1
+                        a2 := flen
+                        a1 := fptr
                         addr @a0, porygon_font_svc
                         addr @a3, porygon_font_cache
                         movi @a4, font.MIN_CACHE_BYTES
                         invoke font.init
                         if r0 == font.OK then
                             addr @t0, pstate.comp
+                            mem64[t0 + pstate.CompositorState.default_font_ptr] = fptr
+                            mem64[t0 + pstate.CompositorState.default_font_len] = flen
                             t1 = 1
                             mem32[t0 + pstate.CompositorState.font_ready] = t1:32
                         end
                     end
                 end
+            end
+            ret
+        end
+
+    // apply_font_vmo(new_vmo) -> ret0 = 1 ok (takes ownership of new_vmo), 0 fail (caller retains/closes new_vmo)
+    // Strictly atomic: validates & initializes new GFNT v2 pack before unmapping/closing previous custom font VMO.
+    align 4
+    apply_font_vmo:
+        do
+            let new_h @ abi.s0, dptr @ abi.s1, dlen @ abi.s2
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+            if a0 == 0 then
+                r0 = 0
+                ret
+            end
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(map_va: u64, map_len: u64), align 16
+                new_h := a0
+                t0 = 0
+                mem64[stack + frame.map_va] = t0
+                mem64[stack + frame.map_len] = t0
+
+                a0 := new_h
+                movi @a1, rt.MAGIC_GFNT
+                a2 = 48
+                a3 = 1
+                addr_stack @a4, frame.map_va
+                addr_stack @a5, frame.map_len
+                invoke rt.map_ro_vmo_ex
+                if r0 == 0 then
+                    r0 = 0
+                    goto .done
+                end
+                if r1 == 0 then
+                    a0 = 0
+                    a1 = mem64[stack + frame.map_va]
+                    a2 = mem64[stack + frame.map_len]
+                    invoke rt.free_vmo
+                    r0 = 0
+                    goto .done
+                end
+                dptr := r0
+                dlen := r1
+
+                // Atomic font.init: leaves existing porygon_font_svc untouched on any failure
+                addr @a0, porygon_font_svc
+                a1 := dptr
+                a2 := dlen
+                addr @a3, porygon_font_cache
+                movi @a4, font.MIN_CACHE_BYTES
+                invoke font.init
+                if r0 ~= font.OK then
+                    a0 = 0
+                    a1 = mem64[stack + frame.map_va]
+                    a2 = mem64[stack + frame.map_len]
+                    invoke rt.free_vmo
+                    r0 = 0
+                    goto .done
+                end
+
+                // Attach permanent bundled default font pack as zero-tofu fallback
+                addr @t0, pstate.comp
+                a1 = mem64[t0 + pstate.CompositorState.default_font_ptr]
+                a2 = mem64[t0 + pstate.CompositorState.default_font_len]
+                if a1 ~= 0 then
+                    if a2 ~= 0 then
+                        addr @a0, porygon_font_svc
+                        invoke font.set_fallback
+                    end
+                end
+
+                // Unmap & close previous custom font VMO (if any)
+                addr @t0, pstate.comp
+                a0 = mem64[t0 + pstate.CompositorState.custom_font_vmo]
+                a1 = mem64[t0 + pstate.CompositorState.custom_font_va]
+                a2 = mem64[t0 + pstate.CompositorState.custom_font_map_len]
+                invoke pstate.unmap_and_close_vmo
+
+                // Commit new active custom font VMO & trigger full display repaint
+                addr @t0, pstate.comp
+                mem64[t0 + pstate.CompositorState.custom_font_vmo] = new_h
+                t1 = mem64[stack + frame.map_va]
+                mem64[t0 + pstate.CompositorState.custom_font_va] = t1
+                t1 = mem64[stack + frame.map_len]
+                mem64[t0 + pstate.CompositorState.custom_font_map_len] = t1
+                t1 = 1
+                mem32[t0 + pstate.CompositorState.font_ready] = t1:32
+                invoke pstate.mark_full_repaint
+
+                r0 = 1
+            .done:
             end
             ret
         end

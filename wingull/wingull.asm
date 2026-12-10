@@ -72,7 +72,7 @@ contract drain_window_events
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 1024
+    stack_max 1536
     stack_net 0
 end
 
@@ -105,8 +105,13 @@ struct HostState, layout=c
     should_exit:    u32         // +0x24
     wait_configure: u32         // +0x28  1 while awaiting EVENT_CONFIGURED after MSG_OPEN resize
     need_zone_sync: u32         // +0x2C  1 when MSG_SET_PANEL_ZONE must fire after next present
+    def_fonts_ptr:  u64         // +0x30  initial Slot 4 default fonts pointer (kept forever for fallback)
+    def_fonts_len:  u64         // +0x38  initial Slot 4 default fonts byte length
+    cur_font_vmo:   u64         // +0x40  active live-swapped custom GFNT RO VmObj handle (0 if default)
+    cur_font_va:    u64         // +0x48  mapped RO VA of cur_font_vmo
+    cur_font_mlen:  u64         // +0x50  page-aligned mapped length of cur_font_vmo
 end
-assert HostState.SIZE == 0x30
+assert HostState.SIZE == 0x58
 assert HostState.ALIGN == 8
 
 // ============================================================================
@@ -517,11 +522,11 @@ region text, exec, align=16
     align 4
     drain_window_events:
         do
-            let blen @ abi.s0, kind @ abi.s1
+            let blen @ abi.s0, kind @ abi.s1, rxh @ abi.s2
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, locals(new_va: u64, new_mlen: u64), align 16
             .loop:
                 movi @a0, proto.HANDLE_WINDOW
                 addr @a1, rx_buf
@@ -541,18 +546,10 @@ region text, exec, align=16
                 blen := r0
 
                 addr @t0, rx_handle
-                a1 = mem64[t0]
-                if a1 ~= 0 then
-                    a0 = sc.SYS_HANDLE_CLOSE
-                    a2 = 0
-                    a3 = 0
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                end
+                rxh = mem64[t0]
 
                 if blen <u proto.Header.SIZE then
-                    goto .loop
+                    goto .drop_h
                 end
 
                 addr @t0, rx_buf
@@ -639,11 +636,95 @@ region text, exec, align=16
                     addr @a0, pool
                     invoke rt.retire_old_pool
 
+                when proto.EVENT_FONT_CHANGED then
+                    if rxh ~= 0 then
+                        t0 = 0
+                        mem64[stack + frame.new_va] = t0
+                        mem64[stack + frame.new_mlen] = t0
+                        a0 := rxh
+                        movi @a1, rt.MAGIC_GFNT
+                        a2 = 48
+                        a3 = 1
+                        addr_stack @a4, frame.new_va
+                        addr_stack @a5, frame.new_mlen
+                        invoke rt.map_ro_vmo_ex
+                        if r0 ~= 0 then
+                            if r1 ~= 0 then
+                                a2 := r1
+                                a1 := r0
+                                addr @a0, font_svc
+                                addr @a3, font_cache
+                                movi @a4, FONT_CACHE_CAP
+                                invoke font.init
+                                if r0 == font.OK then
+                                    // Attach permanent Slot 4 default font as zero-tofu fallback
+                                    addr @t0, hst
+                                    a1 = mem64[t0 + HostState.def_fonts_ptr]
+                                    a2 = mem64[t0 + HostState.def_fonts_len]
+                                    if a1 ~= 0 then
+                                        if a2 ~= 0 then
+                                            addr @a0, font_svc
+                                            invoke font.set_fallback
+                                        end
+                                    end
+                                    // Unmap & close previous custom font VMO (if any)
+                                    addr @t0, hst
+                                    a0 = mem64[t0 + HostState.cur_font_vmo]
+                                    a1 = mem64[t0 + HostState.cur_font_va]
+                                    a2 = mem64[t0 + HostState.cur_font_mlen]
+                                    invoke rt.free_vmo
+                                    // Commit new active custom font VMO & trigger full redraw
+                                    addr @t0, hst
+                                    mem64[t0 + HostState.cur_font_vmo] = rxh
+                                    t1 = mem64[stack + frame.new_va]
+                                    mem64[t0 + HostState.cur_font_va] = t1
+                                    t1 = mem64[stack + frame.new_mlen]
+                                    mem64[t0 + HostState.cur_font_mlen] = t1
+                                    t1 = 1
+                                    mem32[t0 + HostState.has_fonts] = t1:32
+                                    rxh = 0
+                                    addr @t0, pstate
+                                    mem32[t0 + core.PanelState.dirty] = t1:32
+                                else
+                                    a0 = 0
+                                    a1 = mem64[stack + frame.new_va]
+                                    a2 = mem64[stack + frame.new_mlen]
+                                    invoke rt.free_vmo
+                                end
+                            else
+                                a0 = 0
+                                a1 = mem64[stack + frame.new_va]
+                                a2 = mem64[stack + frame.new_mlen]
+                                invoke rt.free_vmo
+                            end
+                        end
+                    end
+
                 when proto.EVENT_CLOSE_REQUESTED then
                     addr @t0, hst
                     t1 = 1
                     mem32[t0 + HostState.should_exit] = t1:32
+                    if rxh ~= 0 then
+                        a0 = sc.SYS_HANDLE_CLOSE
+                        a1 := rxh
+                        a2 = 0
+                        a3 = 0
+                        a4 = 0
+                        a5 = 0
+                        invoke usys.u_syscall5
+                    end
                     goto .done
+                end
+
+            .drop_h:
+                if rxh ~= 0 then
+                    a0 = sc.SYS_HANDLE_CLOSE
+                    a1 := rxh
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    invoke usys.u_syscall5
                 end
                 goto .loop
             .done:
@@ -788,14 +869,18 @@ region text, exec, align=16
             a3 = 0
             invoke rt.map_ro_asset_vmo
             if r0 ~= 0 then
-                a2 := r1
-                a1 := r0
+                ev_cnt := r0
+                ev_i := r1
+                a2 := ev_i
+                a1 := ev_cnt
                 addr @a0, font_svc
                 addr @a3, font_cache
                 movi @a4, FONT_CACHE_CAP
                 invoke font.init
                 if r0 == font.OK then
                     addr @t0, hst
+                    mem64[t0 + HostState.def_fonts_ptr] = ev_cnt
+                    mem64[t0 + HostState.def_fonts_len] = ev_i
                     t1 = 1
                     mem32[t0 + HostState.has_fonts] = t1:32
                 end

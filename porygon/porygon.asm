@@ -105,6 +105,7 @@ region rodata, alloc, align=8
     str_overview_pfx:   byte "[porygon] overview=", 0
     str_prefs_pfx:      byte "[porygon] prefs night_light=", 0
     str_hc_eq:          byte " hot_corners=", 0
+    str_font_updated:   byte "[porygon] font updated\n", 0
     str_nl:             byte "\n", 0
 
     emit codec.rodata
@@ -433,7 +434,7 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(font_hdr: u8[proto.Header.SIZE]), align 16
             .loop:
                 movi @a0, pstate.HANDLE_SHELL
                 addr @a1, rx_msg_buf
@@ -694,6 +695,54 @@ region text, exec, align=16
                         a0:32 = mem32[t0 + proto.Header.aux]
                         invoke comp.load_builtin_wallpaper
                         invoke pstate.mark_full_repaint
+                    end
+
+                when proto.SHELL_SET_FONT then
+                    if rxh ~= 0 then
+                        a0 := rxh
+                        invoke comp.apply_font_vmo
+                        if r0 ~= 0 then
+                            // Ownership transferred into pstate.comp.custom_font_vmo (retained with DUP|TRANSFER)
+                            rxh = 0
+                            addr @t0, pstate.comp
+                            a1:32 = mem32[t0 + pstate.CompositorState.next_config_serial]
+                            t1 := a1
+                            t1 += 1
+                            mem32[t0 + pstate.CompositorState.next_config_serial] = t1:32
+
+                            addr_stack @t0, frame.font_hdr
+                            t1 = proto.EVENT_FONT_CHANGED
+                            mem16[t0 + proto.Header.kind] = t1
+                            t1 = 0
+                            mem16[t0 + proto.Header.flags] = t1
+                            t1 = proto.Header.SIZE
+                            mem32[t0 + proto.Header.size] = t1:32
+                            mem32[t0 + proto.Header.serial] = a1:32
+                            t1 = 0
+                            mem32[t0 + proto.Header.aux] = t1:32
+
+                            i = 0
+                            while i <u pstate.MAX_SURFACES do
+                                a0 := i
+                                invoke pstate.slot_ptr
+                                slotp := r0
+                                t0:32 = mem32[slotp + pstate.SurfaceSlot.in_use]
+                                if t0:32 ~= 0 then
+                                    a0 = mem64[slotp + pstate.SurfaceSlot.channel]
+                                    if a0 ~= 0 then
+                                        addr_stack @a1, frame.font_hdr
+                                        a2 = proto.Header.SIZE
+                                        addr @t1, pstate.comp
+                                        a3 = mem64[t1 + pstate.CompositorState.custom_font_vmo]
+                                        invoke window.send_raw
+                                    end
+                                end
+                                i += 1
+                            end
+
+                            addr @a0, str_font_updated
+                            invoke pstate.log_cstr
+                        end
                     end
 
                 when proto.SHELL_SET_PREFS then

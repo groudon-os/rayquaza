@@ -42,6 +42,7 @@ import "user/lib/gfx/color.asm" as color
 import "user/lib/rayquaza/protocol.asm" as proto
 import "user/lib/rayquaza/client.asm" as window
 import "user/lib/rayquaza/runtime.asm" as rt
+import "user/gfnt/core/ipc_proto.asm" as gfnt_proto
 import "user/rayquaza/session/session_core.asm" as core
 
 export _start
@@ -162,6 +163,22 @@ contract send_prefs_to_all
     stack_net 0
 end
 
+contract send_font_to_porygon
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 384
+    stack_net 0
+end
+
+contract load_system_font_from_gfs
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 7680
+    stack_net 0
+end
+
 contract discover_and_push_app_catalog
     inputs    none
     outputs   abi.ret0
@@ -262,7 +279,7 @@ contract handle_shell_client_channel
     inputs    abi.arg0, abi.arg1
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 8192
+    stack_max 8448
     stack_net 0
 end
 
@@ -334,8 +351,10 @@ struct SessionState, layout=c
     serial_can_dup:    u32      // +0x094 1 if HANDLE_SERIAL has RIGHT_DUP | RIGHT_TRANSFER
     assets_owned:      u32      // +0x098 1 if assets_vmo is a carved VMO, 0 if HANDLE_INITRD
     should_exit:       u32      // +0x09C
+    default_fonts_vmo: u64      // +0x0A0 permanent bundled RO VmObj of fonts.gfnt
+    default_fonts_len: u64      // +0x0A8 exact byte length of bundled fonts.gfnt
 end
-assert SessionState.SIZE == 0xA0
+assert SessionState.SIZE == 0xB0
 assert SessionState.ALIGN == 8
 
 // ============================================================================
@@ -349,6 +368,8 @@ region rodata, alloc, align=8
     str_err_porygon:    byte "[rayquaza] ERROR: failed to spawn porygon\n", 0
     str_launch_pfx:     byte "[rayquaza] launching ", 0
     str_launch_fail:    byte "[rayquaza] launch failed\n", 0
+    str_font_ok:        byte "[rayquaza] system font updated\n", 0
+    str_font_fail:      byte "[rayquaza] system font load failed\n", 0
     str_poweroff:       byte "[rayquaza] shutting down desktop session\n", 0
     str_verb_poff:      byte "power off", 0
     str_verb_reboot:    byte "reboot", 0
@@ -362,6 +383,7 @@ region rodata, alloc, align=8
     str_terminal_app:   byte "/Applications/Terminal.app", 0
     str_rayquaza_grd:   byte "rayquaza.grd", 0
     str_fonts_gfnt:     byte "fonts.gfnt", 0
+    str_gfnt_cmd:       byte "System/Commands/gfnt.gex", 0
     str_icons_gvp:      byte "icons.gvp", 0
     str_core_icons:     byte "core_icons.gvp", 0
     str_app_toml:       byte "app.toml", 0
@@ -396,7 +418,7 @@ region bss, write, nobits, align=16
     chan_ends:      reserve u64[2]
     chan_desc:      reserve u8[ipc.ChanMsgDesc.SIZE]
     chan_grant:     reserve u8[st.HandleGrant.SIZE]
-    toml_out_buf:   reserve u8[512]
+    toml_out_buf:   reserve u8[768]
 
     dir_entries_buf: reserve u8[3840]
     catalog_buf:    reserve u8[ipc.CHAN_MAX_MSG_BYTES]
@@ -404,6 +426,8 @@ region bss, write, nobits, align=16
 
     rel_path_buf:   reserve u8[128]
     base_name_buf:  reserve u8[128]
+    font_path_buf:  reserve u8[128]
+    font_req_path:  reserve u8[128]
     port_evs:       reserve u8[16 * ipc.PortEvent.SIZE]
     rx_msg_buf:     reserve u8[ipc.CHAN_MAX_MSG_BYTES]
     rx_handle_buf:  reserve u64
@@ -955,6 +979,561 @@ region text, exec, align=16
             ret
         end
 
+    // send_font_to_porygon() — pushes active SessionState.fonts_vmo to Porygon via SHELL_SET_FONT
+    // Transfers an attenuated RO handle with READ|MAP|INSPECT|DUP|TRANSFER so Porygon can broadcast to clients.
+    align 4
+    send_font_to_porygon:
+        do
+            let dup_h @ abi.s0
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+            frame save abi.lr, abi.s0, locals(hdr: u8[proto.Header.SIZE]), align 16
+                dup_h = 0
+                addr @t0, sst
+                a0 = mem64[t0 + SessionState.porygon_ctl]
+                if a0 == 0 then
+                    goto .done
+                end
+                a1 = mem64[t0 + SessionState.fonts_vmo]
+                if a1 == 0 then
+                    goto .done
+                end
+
+                a0 = sc.SYS_HANDLE_DUP
+                movi @a2, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT | typ.RIGHT_DUP | typ.RIGHT_TRANSFER
+                a3 = 0
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .done
+                end
+                dup_h := r0
+
+                addr_stack @t0, frame.hdr
+                t1 = proto.SHELL_SET_FONT
+                mem16[t0 + proto.Header.kind] = t1
+                t1 = 0
+                mem16[t0 + proto.Header.flags] = t1
+                t1 = proto.Header.SIZE
+                mem32[t0 + proto.Header.size] = t1:32
+                t1 = 0
+                mem32[t0 + proto.Header.serial] = t1:32
+                mem32[t0 + proto.Header.aux] = t1:32
+
+                addr @t1, sst
+                a0 = mem64[t1 + SessionState.porygon_ctl]
+                a1 := t0
+                a2 = proto.Header.SIZE
+                a3 := dup_h
+                movi @a4, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT | typ.RIGHT_DUP | typ.RIGHT_TRANSFER
+                invoke send_chan_move
+                if r0 ~= err.OK then
+                    a0 := dup_h
+                    invoke close_if_nonzero
+                end
+            .done:
+            end
+            ret
+        end
+
+    // load_system_font_from_gfs(path_ptr, path_len, role_hint) -> (ret0 = ro_vmo_h, ret1 = ok)
+    // Spawns a confined one-shot /System/Commands/gfnt.gex worker (32 MiB Job, ONLY Slot 3 ChannelEnd)
+    // with OP_CONVERT_SYSTEM + [input_vmo, default_fonts_vmo] to synthesize a verified 5-face sealed RO GFNT v2 pack.
+    align 4
+    load_system_font_from_gfs:
+        do
+            let in_p @ abi.s0, in_l @ abi.s1, rhint @ abi.s2, in_vmo @ abi.s3, worker_job @ abi.s4, out_vmo @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(in_len: u64, clean_len: u64, gfnt_exec: u64, parent_end: u64, worker_end: u64, dup_def: u64, wait_port: u64, deadline: u64, rx_h: u64, ready_m: u64, raw_vmo: u64, raw_va: u64, raw_mlen: u64, req: u8[gfnt_proto.GfntRequest.SIZE], rep: u8[gfnt_proto.GfntReply.SIZE], desc: u8[ipc.ChanMsgDesc.SIZE], tx_grants: u8[2 * st.HandleGrant.SIZE], ev: u8[ipc.PortEvent.SIZE]), align 16
+                in_p := a0
+                in_l := a1
+                rhint := a2
+                in_vmo = 0
+                worker_job = 0
+                out_vmo = 0
+                t0 = 0
+                mem64[stack + frame.gfnt_exec] = t0
+                mem64[stack + frame.parent_end] = t0
+                mem64[stack + frame.worker_end] = t0
+                mem64[stack + frame.dup_def] = t0
+                mem64[stack + frame.wait_port] = t0
+                mem64[stack + frame.rx_h] = t0
+                mem64[stack + frame.raw_vmo] = t0
+                mem64[stack + frame.raw_va] = t0
+                mem64[stack + frame.raw_mlen] = t0
+
+                // Normalize role_hint to 0xFF (auto) if out of range
+                if rhint ~= 0xFF then
+                    if rhint >u 4 then
+                        rhint = 0xFF
+                    end
+                end
+
+                // 1. Default font fast-path ("", "default", "System/Fonts/default.gfnt")
+                a0 := in_p
+                a1 := in_l
+                invoke core.is_default_font_path
+                if r0 ~= 0 then
+                    addr @t0, sst
+                    a1 = mem64[t0 + SessionState.default_fonts_vmo]
+                    if a1 == 0 then
+                        goto .cleanup
+                    end
+                    a0 = sc.SYS_HANDLE_DUP
+                    movi @a2, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT | typ.RIGHT_DUP | typ.RIGHT_TRANSFER
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    invoke usys.u_syscall5
+                    if r1 == err.OK then
+                        out_vmo := r0
+                    end
+                    goto .cleanup
+                end
+
+                // 2. Sanitize GFS path (strip leading '/', reject '..' traversal & control chars)
+                a0 := in_p
+                a1 := in_l
+                addr @a2, font_path_buf
+                a3 = 128
+                invoke core.sanitize_font_path
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                mem64[stack + frame.clean_len] = r0
+
+                // Require GFS mount & bundled default_fonts_vmo
+                addr @t0, sst
+                t1:32 = mem32[t0 + SessionState.has_gfs]
+                if t1:32 == 0 then
+                    goto .cleanup
+                end
+                t1 = mem64[t0 + SessionState.default_fonts_vmo]
+                if t1 == 0 then
+                    goto .cleanup
+                end
+                t1 = mem64[t0 + SessionState.default_fonts_len]
+                if t1 == 0 then
+                    goto .cleanup
+                end
+
+                // 3. Load user font file from GFS (returns permanently sealed RO VmObj + exact size_bytes)
+                addr @a0, font_path_buf
+                a1 = mem64[stack + frame.clean_len]
+                invoke load_gfs_file_vmo
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                in_vmo := r0
+                mem64[stack + frame.in_len] = r1
+                if r1 == 0 then
+                    goto .cleanup
+                end
+                movi @t0, gfnt_proto.MAX_INPUT_BYTES
+                if r1 >u t0 then
+                    goto .cleanup
+                end
+
+                // 4. Load & W^X seal /System/Commands/gfnt.gex from GFS
+                addr @a0, str_gfnt_cmd
+                a1 = 24
+                invoke load_gfs_file_vmo
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                mem64[stack + frame.raw_vmo] = r0
+                t0 := r1                        // save exact file byte length
+                t1 := r1
+                t1 += 4095
+                movi @a4, typ.PAGE_MASK
+                t1 &= a4
+                mem64[stack + frame.raw_mlen] = t1
+                mem64[stack + frame.ready_m] = t0   // temporarily hold exact byte length
+
+                a2 := r0
+                movi @a0, HANDLE_SELF_SPACE
+                a1 = 0
+                a3 = 0
+                a4 := t1
+                a5 = mm.VM_PROT_READ
+                invoke usys.u_sys_vm_map
+                if r1 ~= err.OK then
+                    goto .cleanup
+                end
+                mem64[stack + frame.raw_va] = r0
+
+                a0 := r0
+                a1 = mem64[stack + frame.ready_m]
+                a2 = 1                          // seal as VMO_F_SEALED_EXEC
+                invoke create_vmo_from_bytes
+                mem64[stack + frame.gfnt_exec] = r0
+
+                // Immediately unmap & close raw GFS file VMO
+                a0 = mem64[stack + frame.raw_vmo]
+                a1 = mem64[stack + frame.raw_va]
+                a2 = mem64[stack + frame.raw_mlen]
+                invoke rt.free_vmo
+                t0 = 0
+                mem64[stack + frame.raw_vmo] = t0
+                mem64[stack + frame.raw_va] = t0
+                mem64[stack + frame.raw_mlen] = t0
+
+                t0 = mem64[stack + frame.gfnt_exec]
+                if t0 == 0 then
+                    goto .cleanup
+                end
+
+                // 5. Create confined child Job (32 MiB memory quota, 32 max handles)
+                movi @a0, 33554432
+                a1 = 32
+                invoke create_bounded_job
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                worker_job := r0
+
+                // 6. Create ChannelEnd pair (parent_end, worker_end)
+                a0 = sc.SYS_CHAN_CREATE
+                movi @a1, HANDLE_SELF_JOB
+                a2 = 4
+                a3 = 0
+                addr @a4, chan_ends
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .cleanup
+                end
+                addr @t0, chan_ends
+                a0 = mem64[t0 + 0]
+                mem64[stack + frame.parent_end] = a0
+                a1 = mem64[t0 + 8]
+                mem64[stack + frame.worker_end] = a1
+
+                // 7. Spawn gfnt.gex with ONLY Slot 3 (HANDLE_GFNT_CTL = worker_end)
+                addr @a0, grants_buf
+                a2 = 3
+                movi @a3, typ.RIGHT_ALL
+                a4 = st.GRANT_MOVE
+                invoke fill_grant
+
+                a0 := worker_job
+                a1 = mem64[stack + frame.gfnt_exec]
+                a2 = 1
+                invoke spawn_in_job
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                // worker_end moved into child; close proc handle & gfnt_exec immediately
+                t0 = 0
+                mem64[stack + frame.worker_end] = t0
+                a0 := r0
+                invoke close_if_nonzero
+                a0 = mem64[stack + frame.gfnt_exec]
+                t0 = 0
+                mem64[stack + frame.gfnt_exec] = t0
+                invoke close_if_nonzero
+
+                // 8. Duplicate default_fonts_vmo for transfer (keeping permanent default_fonts_vmo intact)
+                a0 = sc.SYS_HANDLE_DUP
+                addr @t0, sst
+                a1 = mem64[t0 + SessionState.default_fonts_vmo]
+                movi @a2, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT | typ.RIGHT_TRANSFER
+                a3 = 0
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .cleanup
+                end
+                mem64[stack + frame.dup_def] = r0
+
+                // 9. Build & send GfntRequest(OP_CONVERT_SYSTEM) + [in_vmo, dup_def]
+                addr_stack @a0, frame.req
+                a1 = gfnt_proto.GfntRequest.SIZE
+                invoke mem.zero
+
+                addr_stack @t0, frame.req
+                movi @t1, gfnt_proto.GFNT_MAGIC
+                mem32[t0 + gfnt_proto.GfntRequest.magic] = t1:32
+                t1 = gfnt_proto.OP_CONVERT_SYSTEM
+                mem16[t0 + gfnt_proto.GfntRequest.op] = t1
+                mem8[t0 + gfnt_proto.GfntRequest.role] = rhint
+                t1 = 0xFF
+                mem8[t0 + gfnt_proto.GfntRequest.slant] = t1
+                t1 = 0
+                mem16[t0 + gfnt_proto.GfntRequest.weight] = t1
+                t1 = 1                          // REP_SYSTEM_UI
+                mem16[t0 + gfnt_proto.GfntRequest.repertoire] = t1
+                t1 = mem64[stack + frame.in_len]
+                mem64[t0 + gfnt_proto.GfntRequest.in_len0] = t1
+                addr @t1, sst
+                a0 = mem64[t1 + SessionState.default_fonts_len]
+                mem64[t0 + gfnt_proto.GfntRequest.in_len1] = a0
+
+                // Populate 2 HandleGrants on stack
+                addr_stack @a0, frame.tx_grants
+                a1 := in_vmo
+                a2 = 0
+                movi @a3, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT
+                a4 = st.GRANT_MOVE
+                invoke fill_grant
+
+                addr_stack @a0, frame.tx_grants
+                a0 += st.HandleGrant.SIZE
+                a1 = mem64[stack + frame.dup_def]
+                a2 = 0
+                movi @a3, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT
+                a4 = st.GRANT_MOVE
+                invoke fill_grant
+
+                addr_stack @t0, frame.desc
+                addr_stack @t1, frame.req
+                mem64[t0 + ipc.ChanMsgDesc.bytes_ptr] = t1
+                t1 = gfnt_proto.GfntRequest.SIZE
+                mem32[t0 + ipc.ChanMsgDesc.bytes_len] = t1:32
+                addr_stack @t1, frame.tx_grants
+                mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = t1
+                t1 = 2
+                mem32[t0 + ipc.ChanMsgDesc.handles_len] = t1:32
+                t1 = 0
+                mem32[t0 + ipc.ChanMsgDesc.flags] = t1:32
+                mem32[t0 + ipc.ChanMsgDesc.pad] = t1:32
+
+                a0 = sc.SYS_CHAN_SEND
+                a1 = mem64[stack + frame.parent_end]
+                addr_stack @a2, frame.desc
+                a3 = 0
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .cleanup
+                end
+                // Both handles moved atomically into kernel channel queue!
+                in_vmo = 0
+                t0 = 0
+                mem64[stack + frame.dup_def] = t0
+
+                // 10. Create scoped 2-slot Port & wait with 5-second absolute deadline (0% idle CPU, DoS-proof!)
+                a0 = sc.SYS_PORT_CREATE
+                movi @a1, HANDLE_SELF_JOB
+                a2 = 2
+                a3 = 0
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .cleanup
+                end
+                mem64[stack + frame.wait_port] = r0
+
+                a1 := r0
+                a0 = sc.SYS_PORT_BIND
+                a2 = mem64[stack + frame.parent_end]
+                a3 = ipc.SIG_READABLE | ipc.SIG_PEER_CLOSED
+                a4 = 1
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .cleanup
+                end
+
+                invoke usys.u_clock_monotonic
+                movi @t0, 5000000000            // 5 second timeout
+                r0 += t0
+                mem64[stack + frame.deadline] = r0
+
+            .recv_try:
+                t0 = 0
+                mem64[stack + frame.rx_h] = t0
+                addr_stack @t0, frame.desc
+                addr_stack @t1, frame.rep
+                mem64[t0 + ipc.ChanMsgDesc.bytes_ptr] = t1
+                t1 = gfnt_proto.GfntReply.SIZE
+                mem32[t0 + ipc.ChanMsgDesc.bytes_len] = t1:32
+                addr_stack @t1, frame.rx_h
+                mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = t1
+                t1 = 1
+                mem32[t0 + ipc.ChanMsgDesc.handles_len] = t1:32
+                t1 = 0
+                mem32[t0 + ipc.ChanMsgDesc.flags] = t1:32
+                mem32[t0 + ipc.ChanMsgDesc.pad] = t1:32
+
+                a0 = sc.SYS_CHAN_RECV
+                a1 = mem64[stack + frame.parent_end]
+                addr_stack @a2, frame.desc
+                a3 = 0
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 == err.OK then
+                    goto .got_reply
+                end
+                movi @t0, err.ERR_AGAIN
+                if r1 ~= t0 then
+                    goto .cleanup
+                end
+
+                a0 = sc.SYS_PORT_WAIT
+                a1 = mem64[stack + frame.wait_port]
+                addr_stack @a2, frame.ev
+                a3 = 1
+                a4 = mem64[stack + frame.deadline]
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .cleanup
+                end
+                addr_stack @t0, frame.ev
+                t1 = mem64[t0 + ipc.PortEvent.result0]
+                mem64[stack + frame.ready_m] = t1
+
+                // Always re-attempt recv before checking SIG_PEER_CLOSED so final reply before exit is never lost!
+                t0 = 0
+                mem64[stack + frame.rx_h] = t0
+                addr_stack @t0, frame.desc
+                addr_stack @t1, frame.rep
+                mem64[t0 + ipc.ChanMsgDesc.bytes_ptr] = t1
+                t1 = gfnt_proto.GfntReply.SIZE
+                mem32[t0 + ipc.ChanMsgDesc.bytes_len] = t1:32
+                addr_stack @t1, frame.rx_h
+                mem64[t0 + ipc.ChanMsgDesc.handles_ptr] = t1
+                t1 = 1
+                mem32[t0 + ipc.ChanMsgDesc.handles_len] = t1:32
+                t1 = 0
+                mem32[t0 + ipc.ChanMsgDesc.flags] = t1:32
+                mem32[t0 + ipc.ChanMsgDesc.pad] = t1:32
+
+                a0 = sc.SYS_CHAN_RECV
+                a1 = mem64[stack + frame.parent_end]
+                addr_stack @a2, frame.desc
+                a3 = 0
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 == err.OK then
+                    goto .got_reply
+                end
+                movi @t0, err.ERR_AGAIN
+                if r1 == t0 then
+                    t0 = mem64[stack + frame.ready_m]
+                    t0 &= ipc.SIG_PEER_CLOSED
+                    if t0 == 0 then
+                        goto .recv_try
+                    end
+                end
+                goto .cleanup
+
+            .got_reply:
+                // Validate GfntReply: exact 32 B, 1 handle, magic=="GFNT", status==0,
+                // 48 <= out_len <= MAX_INPUT_BYTES, face_count==5, and rx_h is OBJ_VMOBJ with required RO+DUP+TRANSFER rights.
+                t0 := r0
+                movi @t1, 0xFFFFFFFF
+                t0 &= t1
+                t1 := r0
+                t1 >>= 32
+                if t0 ~= gfnt_proto.GfntReply.SIZE then
+                    goto .cleanup
+                end
+                if t1 ~= 1 then
+                    goto .cleanup
+                end
+                addr_stack @t0, frame.rep
+                a0:32 = mem32[t0 + gfnt_proto.GfntReply.magic]
+                movi @a1, gfnt_proto.GFNT_MAGIC
+                if a0:32 ~= a1:32 then
+                    goto .cleanup
+                end
+                a0:32 = mem32[t0 + gfnt_proto.GfntReply.status]
+                if a0:32 ~= 0 then
+                    goto .cleanup
+                end
+                a0 = mem64[t0 + gfnt_proto.GfntReply.out_len]
+                if a0 <u 48 then
+                    goto .cleanup
+                end
+                movi @a1, gfnt_proto.MAX_INPUT_BYTES
+                if a0 >u a1 then
+                    goto .cleanup
+                end
+                a0:32 = mem32[t0 + gfnt_proto.GfntReply.face_count]
+                if a0:32 ~= 5 then
+                    goto .cleanup
+                end
+
+                a1 = mem64[stack + frame.rx_h]
+                if a1 == 0 then
+                    goto .cleanup
+                end
+                a0 = sc.SYS_HANDLE_INSPECT
+                a2 = 0
+                a3 = 0
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .cleanup
+                end
+                t0 := r0
+                t0 &= 0xFFFF
+                if t0 ~= typ.OBJ_VMOBJ then
+                    goto .cleanup
+                end
+                r0 >>= 16
+                movi @t1, typ.RIGHT_READ | typ.RIGHT_MAP | typ.RIGHT_INSPECT | typ.RIGHT_DUP | typ.RIGHT_TRANSFER
+                r0 &= t1
+                if r0 ~= t1 then
+                    goto .cleanup
+                end
+
+                out_vmo = mem64[stack + frame.rx_h]
+                t0 = 0
+                mem64[stack + frame.rx_h] = t0
+
+            .cleanup:
+                a0 = mem64[stack + frame.rx_h]
+                invoke close_if_nonzero
+                a0 = mem64[stack + frame.wait_port]
+                invoke close_if_nonzero
+                a0 = mem64[stack + frame.parent_end]
+                invoke close_if_nonzero
+                a0 = mem64[stack + frame.worker_end]
+                invoke close_if_nonzero
+                a0 := in_vmo
+                invoke close_if_nonzero
+                a0 = mem64[stack + frame.dup_def]
+                invoke close_if_nonzero
+                a0 = mem64[stack + frame.gfnt_exec]
+                invoke close_if_nonzero
+                a0 = mem64[stack + frame.raw_vmo]
+                a1 = mem64[stack + frame.raw_va]
+                a2 = mem64[stack + frame.raw_mlen]
+                invoke rt.free_vmo
+                if worker_job ~= 0 then
+                    a0 = sc.SYS_JOB_KILL
+                    a1 := worker_job
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    invoke usys.u_syscall5
+                    a0 := worker_job
+                    invoke close_if_nonzero
+                end
+
+                r0 := out_vmo
+                if out_vmo ~= 0 then
+                    r1 = 1
+                else
+                    r1 = 0
+                end
+            end
+            ret
+        end
+
     // discover_and_push_app_catalog() -> ret0 = has_onboarding_app (0 or 1)
     // Scans GFS /Applications/*.app (both native macOS-style .app/ directory bundles and legacy GRD1 files)
     // via Storage Protocol v1 (arbitrary-length names & unlimited pages), parses app.toml via std/toml.asm,
@@ -1317,7 +1896,7 @@ region text, exec, align=16
                 // Format TOML text via core.format_desktop_toml
                 addr @a0, desktop_cfg
                 addr @a1, toml_out_buf
-                a2 = 512
+                a2 = 768
                 invoke core.format_desktop_toml
                 if r0 == 0 then
                     goto .done
@@ -2654,7 +3233,7 @@ region text, exec, align=16
             if a0 == 0 then
                 ret
             end
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(fp_len: u64, f_role: u64, new_fvmo: u64), align 16
                 chan := a0
                 sidx := a1
             .loop:
@@ -2769,6 +3348,62 @@ region text, exec, align=16
                     invoke send_chan_move
                     if r0 == err.OK then
                         rxh = 0             // handle moved to Porygon!
+                    end
+
+                when proto.SHELL_SET_FONT then
+                    if blen >=u proto.FontRequest.SIZE then
+                        addr @t0, rx_msg_buf
+                        a2:32 = mem32[t0 + proto.FontRequest.path_len]
+                        if a2:32 <=u 127 then
+                            mem64[stack + frame.fp_len] = a2
+                            a1:32 = mem32[t0 + proto.FontRequest.role_hint]
+                            mem64[stack + frame.f_role] = a1
+                            if a2 ~= 0 then
+                                addr @a0, font_req_path
+                                a1 := t0
+                                a1 += proto.FontRequest.path
+                                invoke mem.copy
+                            end
+                            addr @t0, font_req_path
+                            a1 = mem64[stack + frame.fp_len]
+                            a0 = 0
+                            mem8[t0 + a1] = a0
+
+                            addr @a0, font_req_path
+                            a1 = mem64[stack + frame.fp_len]
+                            a2 = mem64[stack + frame.f_role]
+                            invoke load_system_font_from_gfs
+                            if r1 ~= 0 then
+                                if r0 ~= 0 then
+                                    mem64[stack + frame.new_fvmo] = r0
+                                    addr @t0, sst
+                                    a0 = mem64[t0 + SessionState.fonts_vmo]
+                                    a1 = mem64[t0 + SessionState.default_fonts_vmo]
+                                    if a0 ~= 0 then
+                                        if a0 ~= a1 then
+                                            invoke close_if_nonzero
+                                        end
+                                    end
+                                    addr @t0, sst
+                                    a0 = mem64[stack + frame.new_fvmo]
+                                    mem64[t0 + SessionState.fonts_vmo] = a0
+
+                                    addr @a0, desktop_cfg
+                                    addr @a1, font_req_path
+                                    a2 = mem64[stack + frame.fp_len]
+                                    a3 = mem64[stack + frame.f_role]
+                                    invoke core.set_desktop_system_font
+                                    invoke persist_desktop_toml
+                                    invoke send_font_to_porygon
+
+                                    addr @a0, str_font_ok
+                                    invoke log_cstr
+                                end
+                            else
+                                addr @a0, str_font_fail
+                                invoke log_cstr
+                            end
+                        end
                     end
 
                 when proto.SHELL_ACTIVATE_WINDOW, proto.SHELL_MINIMIZE_WINDOW, proto.SHELL_CLOSE_WINDOW, proto.SHELL_SWITCH_WORKSPACE, proto.SHELL_TOGGLE_OVERVIEW then
@@ -3162,27 +3797,51 @@ region text, exec, align=16
             end
 
             // 5. Prepare shared immutable RO VmObj for fonts.gfnt (rayquaza.grd -> initrd -> GFS)
+            ev_cnt = 0                  // temporarily tracks exact default_fonts_len
             addr @t0, sst
             a0 = mem64[t0 + SessionState.assets_va]
             a1 = mem64[t0 + SessionState.assets_bytes]
             addr @a2, str_fonts_gfnt
             a3 = 0
             invoke load_vmo_from_grd
-            if r0 == 0 then
+            if r0 ~= 0 then
+                addr @t0, grd_out_len
+                ev_cnt = mem64[t0]
+            else
                 addr @t0, sst
                 a0 = mem64[t0 + SessionState.initrd_va]
                 a1 = mem64[t0 + SessionState.initrd_bytes]
                 addr @a2, str_fonts_gfnt
                 a3 = 0
                 invoke load_vmo_from_grd
+                if r0 ~= 0 then
+                    addr @t0, grd_out_len
+                    ev_cnt = mem64[t0]
+                end
             end
-            if r0 == 0 then
+            if r0 ~= 0 then
+                // Seal carved bundled default_fonts_vmo permanently RO NX (keeps READ|MAP|INSPECT|DUP|TRANSFER)
+                ev_i := r0
+                a0 = sc.SYS_VMOBJ_SEAL_EXEC
+                a1 := ev_i
+                a2 = mm.VMO_SEAL_FLAG_READ_ONLY
+                a3 = 0
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                r0 := ev_i
+            else
                 addr @a0, str_fonts_gfnt
                 a1 = 10
                 invoke load_gfs_file_vmo
+                if r0 ~= 0 then
+                    ev_cnt := r1
+                end
             end
             addr @t0, sst
             mem64[t0 + SessionState.fonts_vmo] = r0
+            mem64[t0 + SessionState.default_fonts_vmo] = r0
+            mem64[t0 + SessionState.default_fonts_len] = ev_cnt
 
             // 6. Prepare shared immutable RO VmObj for icons.gvp:
             //    GFS /icons.gvp -> rayquaza.grd icons.gvp -> rayquaza.grd core_icons.gvp -> initrd icons.gvp -> initrd core_icons.gvp
@@ -3261,8 +3920,33 @@ region text, exec, align=16
             a3 += SessionState.pelipper_ctl
             invoke spawn_panel_service
 
-            // 10. Load /Settings/desktop.toml (if GFS mounted), push appearance/prefs & discover /Applications/*.app catalog
+            // 10. Load /Settings/desktop.toml (if GFS mounted), restore persisted system_font,
+            //     push appearance/prefs & discover /Applications/*.app catalog
             invoke load_desktop_toml
+            addr @t0, desktop_cfg
+            a1:32 = mem32[t0 + core.DesktopConfig.system_font_len]
+            if a1:32 ~= 0 then
+                a2:32 = mem32[t0 + core.DesktopConfig.system_font_role]
+                a0 := t0
+                a0 += core.DesktopConfig.system_font
+                invoke load_system_font_from_gfs
+                if r1 ~= 0 then
+                    if r0 ~= 0 then
+                        ev_i := r0
+                        addr @t0, sst
+                        a0 = mem64[t0 + SessionState.fonts_vmo]
+                        a1 = mem64[t0 + SessionState.default_fonts_vmo]
+                        if a0 ~= 0 then
+                            if a0 ~= a1 then
+                                invoke close_if_nonzero
+                            end
+                        end
+                        addr @t0, sst
+                        mem64[t0 + SessionState.fonts_vmo] = ev_i
+                        invoke send_font_to_porygon
+                    end
+                end
+            end
             invoke send_appearance_to_porygon
             invoke discover_and_push_app_catalog
             ev_cnt := r0                    // save has_onboarding_app in ev_cnt temporarily

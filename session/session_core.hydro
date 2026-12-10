@@ -50,7 +50,10 @@ export struct DesktopConfig
     dnd_enabled:         u32
     dock_icon_size:      u32
     text_scale:          u32
+    system_font_len:     u32
+    system_font_role:    u32
     _pad:                u32
+    system_font:         [128]u8
 end
 
 // ============================================================================
@@ -229,7 +232,97 @@ region text
         cfg.dnd_enabled = 0
         cfg.dock_icon_size = 48
         cfg.text_scale = 0
+        cfg.system_font_len = 0
+        cfg.system_font_role = 0xFF
         cfg._pad = 0
+        cfg.system_font[0] = 0
+    end
+
+    // Sanitizes a GFS font path: strips leading '/', trailing NUL/'/', rejects control chars
+    // (< 0x20 or DEL 0x7F), backslashes, double-quotes (for safe TOML serialization), and ".." traversal.
+    // Returns sanitized length (1..out_cap-1) or 0 on empty/invalid path.
+    export function sanitize_font_path(in_ptr: *const u8, in_len: u64, out_buf: *u8, out_cap: u64): u32
+        if (in_ptr as u64) == 0 or (out_buf as u64) == 0 or out_cap < 2 then
+            return 0
+        end
+        local start: u64 = 0
+        while start < in_len and in_ptr[start] == 47 do
+            start += 1
+        end
+        local end_p: u64 = in_len
+        while end_p > start and (in_ptr[end_p - 1] == 0 or in_ptr[end_p - 1] == 47) do
+            end_p -= 1
+        end
+        if end_p <= start then
+            return 0
+        end
+        local slen: u64 = end_p - start
+        if slen >= out_cap or slen > 127 then
+            return 0
+        end
+        for i in start ..< end_p do
+            local c: u8 = in_ptr[i]
+            if c < 32 or c == 127 or c == 34 or c == 92 then    // control, DEL, '"', '\\'
+                return 0
+            end
+            if c == 46 and (i + 1) < end_p and in_ptr[i + 1] == 46 then // ".."
+                return 0
+            end
+        end
+        return copy_str(out_buf, out_cap, &in_ptr[start], slen)
+    end
+
+    // Returns 1 ONLY if path is exact empty "", "default", or "System/Fonts/default.gfnt"
+    // (allowing optional leading '/'). Non-empty NUL-only or slash-only strings (e.g. "\0\0\0", "///") return 0.
+    export function is_default_font_path(in_ptr: *const u8, in_len: u64): u32
+        if (in_ptr as u64) == 0 or in_len == 0 then
+            return 1
+        end
+        for i in 0 ..< in_len do
+            if in_ptr[i] == 0 then
+                return 0
+            end
+        end
+        local start: u64 = 0
+        while start < in_len and in_ptr[start] == 47 do
+            start += 1
+        end
+        if start >= in_len then
+            return 0
+        end
+        local slen: u64 = in_len - start
+        if streq_ci(&in_ptr[start], slen, "default", 7) then
+            return 1
+        end
+        if streq_ci(&in_ptr[start], slen, "System/Fonts/default.gfnt", 25) then
+            return 1
+        end
+        return 0
+    end
+
+    function normalize_font_role(role: u32): u32
+        if role == 0 or role == 2 or role == 0xFF then
+            return role
+        end
+        return 0xFF
+    end
+
+    export function set_desktop_system_font(cfg: *DesktopConfig, path_ptr: *const u8, path_len: u64, role_hint: u32)
+        if is_default_font_path(path_ptr, path_len) ~= 0 then
+            cfg.system_font_len = 0
+            cfg.system_font_role = 0xFF
+            cfg.system_font[0] = 0
+            return
+        end
+        local slen: u32 = sanitize_font_path(path_ptr, path_len, &cfg.system_font[0], 128)
+        if slen > 0 then
+            cfg.system_font_len = slen
+            cfg.system_font_role = normalize_font_role(role_hint)
+        else
+            cfg.system_font_len = 0
+            cfg.system_font_role = 0xFF
+            cfg.system_font[0] = 0
+        end
     end
 
     function parse_accent_name(val: *const u8, vlen: u64): u32
@@ -284,6 +377,27 @@ region text
                     local ac: u32 = parse_accent_name(vp, vl)
                     if ac < (color.ACCENT_COUNT as u32) then
                         cfg.accent = ac
+                    end
+                elseif streq(kp, kl, "system_font", 11) then
+                    if is_default_font_path(vp, vl) ~= 0 then
+                        cfg.system_font_len = 0
+                        cfg.system_font[0] = 0
+                    else
+                        local slen: u32 = sanitize_font_path(vp, vl, &cfg.system_font[0], 128)
+                        if slen > 0 then
+                            cfg.system_font_len = slen
+                        else
+                            cfg.system_font_len = 0
+                            cfg.system_font[0] = 0
+                        end
+                    end
+                elseif streq(kp, kl, "system_font_role", 16) then
+                    if streq_ci(vp, vl, "sans", 4) then
+                        cfg.system_font_role = 0
+                    elseif streq_ci(vp, vl, "mono", 4) then
+                        cfg.system_font_role = 2
+                    elseif streq_ci(vp, vl, "auto", 4) then
+                        cfg.system_font_role = 0xFF
                     end
                 end
             when toml.TOML_KV_BOOL then
@@ -347,6 +461,10 @@ region text
                     if ts < 0 then ts = 0 end
                     if ts > 2 then ts = 2 end
                     cfg.text_scale = ts as u32
+                elseif streq(kp, kl, "system_font_role", 16) then
+                    if ev.int_val == 0 or ev.int_val == 2 or ev.int_val == 255 then
+                        cfg.system_font_role = ev.int_val as u32
+                    end
                 end
             end
         end
@@ -509,6 +627,16 @@ region text
         pos = append_str(dst, cap, pos, "\ntext_scale = ", 14)
         pos = append_u32(dst, cap, pos, cfg.text_scale)
         pos = append_str(dst, cap, pos, "\n", 1)
+        if cfg.system_font_len > 0 and cfg.system_font_len < 128 then
+            pos = append_str(dst, cap, pos, "system_font = \"", 15)
+            pos = append_str(dst, cap, pos, &cfg.system_font[0], cfg.system_font_len as u64)
+            pos = append_str(dst, cap, pos, "\"\n", 2)
+            if cfg.system_font_role == 0 then
+                pos = append_str(dst, cap, pos, "system_font_role = \"sans\"\n", 26)
+            elseif cfg.system_font_role == 2 then
+                pos = append_str(dst, cap, pos, "system_font_role = \"mono\"\n", 26)
+            end
+        end
         return pos
     end
 
