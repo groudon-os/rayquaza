@@ -30,7 +30,7 @@ import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surface
 import "user/lib/gfx/blur_shadow.asm" as effects
-import "user/lib/gfx/vector.asm" as vector
+import "user/gvec/vector.asm" as vector
 import "user/lib/gfx/font.asm" as font
 import "user/lib/gfx/jpeg.asm" as jpeg
 import "user/lib/rayquaza/protocol.asm" as proto

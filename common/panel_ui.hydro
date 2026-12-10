@@ -7,7 +7,7 @@ import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surf
 import "user/lib/gfx/font.asm" as font
-import "user/lib/gfx/vector.asm" as vec
+import "user/gvec/vector.asm" as vec
 
 export const CARET_UP: u32   = 0
 export const CARET_DOWN: u32 = 1
