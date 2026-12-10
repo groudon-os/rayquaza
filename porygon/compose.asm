@@ -277,7 +277,7 @@ region rodata, align=8
 
     // Logical 24pt hotspot (hx, hy) pairs for CURSOR_DEFAULT (0) .. CURSOR_WAIT (13)
     cursor_hot_tbl:
-        byte  0,  0     // 0:  CURSOR_DEFAULT
+        byte  7,  3     // 0:  CURSOR_DEFAULT
         byte  6,  2     // 1:  CURSOR_POINTER
         byte 12, 12     // 2:  CURSOR_TEXT
         byte 12, 12     // 3:  CURSOR_MOVE
@@ -288,7 +288,7 @@ region rodata, align=8
         byte 12, 12     // 8:  CURSOR_GRAB
         byte 12, 12     // 9:  CURSOR_GRABBING
         byte 12, 12     // 10: CURSOR_CROSSHAIR
-        byte  0,  0     // 11: CURSOR_COPY
+        byte  7,  3     // 11: CURSOR_COPY
         byte 12, 12     // 12: CURSOR_NOT_ALLOWED
         byte 12, 12     // 13: CURSOR_WAIT
 
@@ -297,8 +297,9 @@ region rodata, align=8
 end
 
 region bss, nobits, align=16
-    cursor_cache_kinds:   reserve u32[CURSOR_CACHE_SLOTS]
-    cursor_cache_next:    reserve u32
+    cursor_cache_kinds:    reserve u32[CURSOR_CACHE_SLOTS]
+    cursor_cache_rendered: reserve u8[CURSOR_CACHE_SLOTS]
+    cursor_cache_next:     reserve u32
     cursor_cache_pixels:  reserve u32[CURSOR_CACHE_SLOTS * pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX]
     blur_scratch:         reserve u32[BLUR_SCRATCH_PX]
     z_order_list:         reserve u32[pstate.MAX_SURFACES]
@@ -2262,6 +2263,8 @@ region text, align=16
                     a1:32 = mem32[t1 + a0 * 4]
                     if a1:32 == kind:32 then
                         // Cache HIT!
+                        addr @a2, cursor_cache_rendered
+                        rendered = mem8[a2 + a0]
                         slot_px := a0
                         movi @a2, pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX * 4
                         slot_px *= a2
@@ -2393,22 +2396,32 @@ region text, align=16
                 a0 = mem64[stack + frame.slot_idx]
                 addr @t1, cursor_cache_kinds
                 mem32[t1 + a0 * 4] = kind:32
+                addr @t1, cursor_cache_rendered
+                mem8[t1 + a0] = rendered
 
             .commit_active:
-                // Scale exact hotspot (hx, hy) to physical px
-                a0 := kind
-                invoke cursor_hotspot_pt
-                a0 := r0
-                scr_vmo := r1               // save hy_pt across scale_q16
-                a1 = mem64[stack + frame.sc_q]
-                invoke math.scale_q16
-                addr @t0, pstate.comp
-                mem32[t0 + pstate.CompositorState.cursor_hot_x] = r0:32
-                a0 := scr_vmo
-                a1 = mem64[stack + frame.sc_q]
-                invoke math.scale_q16
-                addr @t0, pstate.comp
-                mem32[t0 + pstate.CompositorState.cursor_hot_y] = r0:32
+                if rendered == 0 then
+                    // Fallback geometric arrow tip is at (0, 0)
+                    addr @t0, pstate.comp
+                    t1 = 0
+                    mem32[t0 + pstate.CompositorState.cursor_hot_x] = t1:32
+                    mem32[t0 + pstate.CompositorState.cursor_hot_y] = t1:32
+                else
+                    // Scale exact hotspot (hx, hy) to physical px
+                    a0 := kind
+                    invoke cursor_hotspot_pt
+                    a0 := r0
+                    scr_vmo := r1               // save hy_pt across scale_q16
+                    a1 = mem64[stack + frame.sc_q]
+                    invoke math.scale_q16
+                    addr @t0, pstate.comp
+                    mem32[t0 + pstate.CompositorState.cursor_hot_x] = r0:32
+                    a0 := scr_vmo
+                    a1 = mem64[stack + frame.sc_q]
+                    invoke math.scale_q16
+                    addr @t0, pstate.comp
+                    mem32[t0 + pstate.CompositorState.cursor_hot_y] = r0:32
+                end
 
                 mem64[t0 + pstate.CompositorState.active_cursor_ptr] = slot_px
                 mem32[t0 + pstate.CompositorState.rendered_cursor_kind] = kind:32

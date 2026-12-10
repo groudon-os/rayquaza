@@ -251,7 +251,7 @@ contract handle_porygon_messages
 end
 
 contract shutdown_session
-    inputs    none
+    inputs    abi.arg0
     outputs   none
     clobbers  abi.volatile_gp, flags
     stack_max 384
@@ -351,6 +351,7 @@ region rodata, alloc, align=8
     str_launch_fail:    byte "[rayquaza] launch failed\n", 0
     str_poweroff:       byte "[rayquaza] shutting down desktop session\n", 0
     str_verb_poff:      byte "power off", 0
+    str_verb_reboot:    byte "reboot", 0
     str_nl:             byte "\n", 0
 
     str_porygon_gex:    byte "porygon.gex", 0
@@ -2524,7 +2525,7 @@ region text, exec, align=16
                         end
                         i += 1
                     end
-                when proto.SHELL_DESKTOP_MENU, proto.SHELL_NOTIFY then
+                when proto.SHELL_DESKTOP_MENU, proto.SHELL_NOTIFY, proto.SHELL_TOGGLE_LAUNCHER then
                     addr @t0, sst
                     a0 = mem64[t0 + SessionState.wingull_ctl]
                     if a0 ~= 0 then
@@ -2549,14 +2550,15 @@ region text, exec, align=16
             ret
         end
 
-    // shutdown_session() — kills all session child Jobs cleanly & sends "power off" to overseer.gex!
+    // shutdown_session(is_reboot) — kills all session child Jobs cleanly & sends "power off" or "reboot" to overseer.gex!
     align 4
     shutdown_session:
         do
-            let i @ abi.s0
+            let i @ abi.s0, is_reb @ abi.s1
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let t0 @ abi.t0, t1 @ abi.t1
-            frame save abi.lr, abi.s0, align 16
+            frame save abi.lr, abi.s0, abi.s1, align 16
+                is_reb := a0
                 addr @a0, str_poweroff
                 invoke log_cstr
 
@@ -2618,13 +2620,18 @@ region text, exec, align=16
                     invoke usys.u_syscall5
                 end
 
-                // Notify PID 1 overseer.gex with "power off" over HANDLE_OVERSEER_CTL (Slot 8)
+                // Notify PID 1 overseer.gex with "power off" or "reboot" over HANDLE_OVERSEER_CTL (Slot 8)
                 addr @t0, sst
                 t1:32 = mem32[t0 + SessionState.has_overseer_ctl]
                 if t1:32 ~= 0 then
                     movi @a0, HANDLE_OVERSEER_CTL
-                    addr @a1, str_verb_poff
-                    a2 = 9
+                    if is_reb ~= 0 then
+                        addr @a1, str_verb_reboot
+                        a2 = 6
+                    else
+                        addr @a1, str_verb_poff
+                        a2 = 9
+                    end
                     a3 = 0
                     invoke window.send_raw
                 end
@@ -2693,8 +2700,26 @@ region text, exec, align=16
                     end
 
                 when proto.SHELL_POWER_OFF then
+                    a0 = 0
                     invoke shutdown_session
                     goto .drop_h
+
+                when proto.SHELL_REBOOT then
+                    a0 = 1
+                    invoke shutdown_session
+                    goto .drop_h
+
+                when proto.SHELL_PIN_APP then
+                    if blen >=u proto.LaunchRequest.SIZE then
+                        addr @t0, sst
+                        a0 = mem64[t0 + SessionState.pelipper_ctl]
+                        if a0 ~= 0 then
+                            addr @a1, rx_msg_buf
+                            a2 := blen
+                            a3 = 0
+                            invoke window.send_raw
+                        end
+                    end
 
                 when proto.SHELL_SET_APPEARANCE then
                     if blen >=u proto.AppearanceRequest.SIZE then

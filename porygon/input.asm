@@ -22,13 +22,16 @@ HID_KEY_1              = 0x1E
 HID_KEY_9              = 0x26
 HID_KEY_ESC            = 0x29
 HID_KEY_TAB            = 0x2B
+HID_KEY_SPACE          = 0x2C
 HID_KEY_F4             = 0x3D
 HID_KEY_RIGHT          = 0x4F
 HID_KEY_LEFT           = 0x50
 HID_KEY_DOWN           = 0x51
 HID_KEY_UP             = 0x52
 HID_KEY_LALT           = 0xE2
+HID_KEY_LMETA          = 0xE3
 HID_KEY_RALT           = 0xE6
+HID_KEY_RMETA          = 0xE7
 
 HOT_CORNER_COOLDOWN_NS = 300000000          // 300 ms debounce cooldown
 
@@ -206,6 +209,7 @@ end
 region bss, nobits, align=16
     hw_ev_buf:  reserve u8[16 * devt.InputEvent.SIZE]
     hw_ovf_buf: reserve u8[devt.InputOverflowSnapshot.SIZE]
+    super_solo: reserve u32
 end
 
 // ============================================================================
@@ -2152,7 +2156,11 @@ region text, align=16
                         a1 = mem16[evp + devt.InputEvent.flags]
                         a1 &= devt.KEY_DOWN
                         if a1 ~= 0 then
-                            // Button PRESS
+                            // Button PRESS — any mouse button cancels bare Super tap
+                            addr @t1, super_solo
+                            a2 = 0
+                            mem32[t1] = a2:32
+
                             a2:32 = mem32[t0 + pstate.CompositorState.alttab_active]
                             if a2:32 ~= 0 then
                                 a2 = 0
@@ -2443,6 +2451,9 @@ region text, align=16
                         end
 
                     elseif a0 == devt.IN_POINTER_WHEEL then
+                        addr @t0, super_solo
+                        t1 = 0
+                        mem32[t0] = t1:32
                         addr @t0, pstate.comp
                         a0 = smem32[t0 + pstate.CompositorState.hover_slot]
                         if a0 >=s 0 then
@@ -2466,15 +2477,50 @@ region text, align=16
                         a3 = mem16[evp + devt.InputEvent.flags]
                         mem64[stack + frame.kflg] = a3
 
-                        // Commit Alt+Tab selection when Alt is released
+                        // Track bare Super tap: set on LMETA/RMETA press with no other modifiers,
+                        // clear on any other key press.
+                        t0 := a3
+                        t0 &= devt.KEY_DOWN
+                        if t0 ~= 0 then
+                            if a1 == HID_KEY_LMETA then
+                                movi @t0, devt.MOD_SHIFT | devt.MOD_CTRL | devt.MOD_ALT
+                                t1 := a2
+                                t1 &= t0
+                                addr @t0, super_solo
+                                if t1 == 0 then
+                                    t1 = 1
+                                else
+                                    t1 = 0
+                                end
+                                mem32[t0] = t1:32
+                            elseif a1 == HID_KEY_RMETA then
+                                movi @t0, devt.MOD_SHIFT | devt.MOD_CTRL | devt.MOD_ALT
+                                t1 := a2
+                                t1 &= t0
+                                addr @t0, super_solo
+                                if t1 == 0 then
+                                    t1 = 1
+                                else
+                                    t1 = 0
+                                end
+                                mem32[t0] = t1:32
+                            else
+                                addr @t0, super_solo
+                                t1 = 0
+                                mem32[t0] = t1:32
+                            end
+                        end
+
+                        // Commit Alt+Tab / Super+Tab selection when Alt or Super is released
                         addr @t0, pstate.comp
                         t1:32 = mem32[t0 + pstate.CompositorState.alttab_active]
                         if t1:32 ~= 0 then
                             t0 := a3
                             t0 &= devt.KEY_UP
                             if t0 ~= 0 then
+                                movi @t0, devt.MOD_ALT | devt.MOD_SUPER
                                 t1 := a2
-                                t1 &= devt.MOD_ALT
+                                t1 &= t0
                                 if t1 == 0 then
                                     invoke alttab_commit
                                     goto .next_ev
@@ -2483,6 +2529,42 @@ region text, align=16
                                     goto .next_ev
                                 elseif a1 == HID_KEY_RALT then
                                     invoke alttab_commit
+                                    goto .next_ev
+                                elseif a1 == HID_KEY_LMETA then
+                                    invoke alttab_commit
+                                    goto .next_ev
+                                elseif a1 == HID_KEY_RMETA then
+                                    invoke alttab_commit
+                                    goto .next_ev
+                                end
+                            end
+                        end
+
+                        // Bare Super release -> toggle Applications launcher (SHELL_TOGGLE_LAUNCHER)
+                        t0 := a3
+                        t0 &= devt.KEY_UP
+                        if t0 ~= 0 then
+                            t1 = 0
+                            if a1 == HID_KEY_LMETA then
+                                t1 = 1
+                            elseif a1 == HID_KEY_RMETA then
+                                t1 = 1
+                            end
+                            if t1 ~= 0 then
+                                addr @t0, super_solo
+                                t1:32 = mem32[t0]
+                                if t1:32 ~= 0 then
+                                    t1 = 0
+                                    mem32[t0] = t1:32
+                                    addr @t0, pstate.comp
+                                    t1:32 = mem32[t0 + pstate.CompositorState.has_shell]
+                                    if t1:32 ~= 0 then
+                                        movi @a0, pstate.HANDLE_SHELL
+                                        a1 = proto.SHELL_TOGGLE_LAUNCHER
+                                        a2 = 0
+                                        a3 = 0
+                                        invoke pstate.send_header
+                                    end
                                     goto .next_ev
                                 end
                             end
@@ -2493,9 +2575,10 @@ region text, align=16
                         t0 := a3
                         t0 &= t1
                         if t0 ~= 0 then
-                            // Alt+Tab window switcher (step forward, Shift+Alt+Tab backward)
+                            // Alt+Tab / Super+Tab window switcher (Shift reverses direction)
+                            movi @t0, devt.MOD_ALT | devt.MOD_SUPER
                             t1 := a2
-                            t1 &= devt.MOD_ALT
+                            t1 &= t0
                             if t1 ~= 0 then
                                 if a1 == HID_KEY_TAB then
                                     a0 := a2
@@ -2534,7 +2617,22 @@ region text, align=16
                             t1 := a2
                             t1 &= devt.MOD_SUPER
                             if t1 ~= 0 then
-                                if a1 == HID_KEY_S then
+                                if a1 == HID_KEY_SPACE then
+                                    // Super+Space -> SHELL_TOGGLE_LAUNCHER to HANDLE_SHELL
+                                    addr @t0, super_solo
+                                    t1 = 0
+                                    mem32[t0] = t1:32
+                                    addr @t0, pstate.comp
+                                    t1:32 = mem32[t0 + pstate.CompositorState.has_shell]
+                                    if t1:32 ~= 0 then
+                                        movi @a0, pstate.HANDLE_SHELL
+                                        a1 = proto.SHELL_TOGGLE_LAUNCHER
+                                        a2 = 0
+                                        a3 = 0
+                                        invoke pstate.send_header
+                                    end
+                                    goto .next_ev
+                                elseif a1 == HID_KEY_S then
                                     invoke toggle_overview
                                     goto .next_ev
                                 elseif a1 == HID_KEY_LEFT then

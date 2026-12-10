@@ -681,6 +681,14 @@ region text, exec, align=16
                         addr @a0, act_buf
                         invoke dispatch_action
                     end
+                when proto.SHELL_TOGGLE_LAUNCHER then
+                    addr @a0, pstate
+                    addr @a1, act_buf
+                    invoke core.toggle_launcher
+                    if r0 ~= core.ACTION_NONE then
+                        addr @a0, act_buf
+                        invoke dispatch_action
+                    end
                 end
                 goto .loop
             .done:
@@ -694,17 +702,23 @@ region text, exec, align=16
     align 4
     _start:
         do
-            let ev_cnt @ abi.s0, ev_i @ abi.s1, ev_p @ abi.s2
+            let ev_cnt @ abi.s0, ev_i @ abi.s1, ev_p @ abi.s2, mono_ns @ abi.s3
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            // 1. Initialize core Wingull state & initial clock
+            // 1. Initialize core Wingull state & initial live wall-clock RTC
             addr @a0, pstate
             invoke core.init
             invoke usys.u_clock_monotonic
-            a1 := r0
+            mono_ns := r0
+            invoke usys.u_clock_realtime
+            if r1 ~= err.OK then
+                r0 = 0
+            end
+            a2 := r0
             addr @a0, pstate
-            addr @a2, act_buf
+            a1 := mono_ns
+            addr @a3, act_buf
             invoke core.on_clock_tick
 
             // 2. Map shared RO fonts.gfnt (Slot 4) & initialize FontService
@@ -826,9 +840,21 @@ region text, exec, align=16
                     invoke drain_shell_events
                 elseif a0 == KEY_TIMER then
                     invoke usys.u_clock_monotonic
-                    a1 := r0
+                    mono_ns := r0
+                    a0 = sc.SYS_CLOCK_REALTIME
+                    a1 = 0
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    invoke usys.u_syscall5
+                    if r1 ~= err.OK then
+                        r0 = 0
+                    end
+                    a2 := r0
                     addr @a0, pstate
-                    addr @a2, act_buf
+                    a1 := mono_ns
+                    addr @a3, act_buf
                     invoke core.on_clock_tick
                     if r0 ~= core.ACTION_NONE then
                         addr @a0, act_buf
