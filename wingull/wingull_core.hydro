@@ -31,7 +31,7 @@ export const LAUNCHER_HEIGHT_PT: u32 = 446
 export const CALENDAR_HEIGHT_PT: u32 = 402
 export const NETWORK_HEIGHT_PT: u32  = 238
 export const NOTIF_HEIGHT_PT: u32    = 328
-export const QUICK_HEIGHT_PT: u32    = 304
+export const QUICK_HEIGHT_PT: u32    = 348
 export const TOAST_HEIGHT_PT: u32    = 124
 
 export const POPOVER_NONE: u32         = 0
@@ -49,6 +49,8 @@ export const ACTION_TOGGLE_OVERVIEW: u32 = 3
 export const ACTION_POWER_OFF: u32       = 4
 export const ACTION_RESIZE_PANEL: u32    = 5
 export const ACTION_SET_PREFS: u32       = 6
+export const ACTION_REBOOT: u32          = 7
+export const ACTION_PIN_APP: u32         = 8
 
 // Interactive hit zones
 const ZONE_NONE: i32             = 0
@@ -83,6 +85,8 @@ const ZONE_ACCENT_BASE: i32      = 220   // 220..227 (8 Aqua accents)
 const ZONE_SCALE_BASE: i32       = 230   // 230..233 (100%, 125%, 150%, 200%)
 const ZONE_QUICK_NIGHT: i32      = 235
 const ZONE_QUICK_SHUTDOWN: i32   = 240
+const ZONE_QUICK_REBOOT: i32     = 241
+const ZONE_TEXT_SCALE_BASE: i32  = 242   // 242..244 (Default, Large, Larger)
 
 const ZONE_DMENU_BASE: i32       = 250   // 250..253 (4 desktop context items)
 
@@ -106,7 +110,7 @@ const NOTIF_H: i32            = 270
 const NOTIF_Y: i32            = 34
 
 const QUICK_W: i32            = 268
-const QUICK_H: i32            = 248
+const QUICK_H: i32            = 292
 const QUICK_Y: i32            = 32
 
 const TOAST_W: i32            = 300
@@ -178,6 +182,9 @@ export struct PanelState
     night_light:      u32
     dnd_enabled:      u32
     net_offline:      u32
+    text_scale:       u32       // 0=Default, 1=Large, 2=Larger
+    bar_solid_q8:     u32       // 0=transparent scrim .. 255=solid black
+    bar_target_q8:    u32       // 0 or 255 target for smooth maximize fade
     launcher_view:    u32       // 0 = Grid, 1 = Categories
     launcher_cat:     u32       // 0..5 selected category
     launcher_page:    u32       // 0..2 grid page
@@ -218,6 +225,7 @@ export struct Action
     night_light: u32
     dnd_enabled: u32
     clock_24h:   u32
+    text_scale:  u32
     path:        [64]u8
 end
 
@@ -243,6 +251,7 @@ region text
         act.night_light = 0xFFFFFFFF
         act.dnd_enabled = 0xFFFFFFFF
         act.clock_24h = 0xFFFFFFFF
+        act.text_scale = 0xFFFFFFFF
     end
 
     // ========================================================================
@@ -511,6 +520,9 @@ region text
         st.night_light = 0
         st.dnd_enabled = 0
         st.net_offline = 0
+        st.text_scale = 0
+        st.bar_solid_q8 = 0
+        st.bar_target_q8 = 0
         st.launcher_view = 0
         st.launcher_cat = 0
         st.launcher_page = 0
@@ -552,6 +564,11 @@ region text
         local changed: u32 = 0
         if st.has_maximized ~= hdr.has_maximized then
             st.has_maximized = hdr.has_maximized
+            if hdr.has_maximized ~= 0 then
+                st.bar_target_q8 = 255
+            else
+                st.bar_target_q8 = 0
+            end
             changed = 1
         end
         if st.overview_active ~= hdr.overview_active then
@@ -645,6 +662,12 @@ region text
             if st.clock_24h ~= v then
                 st.clock_24h = v
                 format_clock_parts(st, st.cal_today_month, st.cal_today_day, st.clock_hh, st.clock_mm)
+                changed = 1
+            end
+        end
+        if req.text_scale ~= 0xFFFFFFFF and req.text_scale <= 2 then
+            if st.text_scale ~= req.text_scale then
+                st.text_scale = req.text_scale
                 changed = 1
             end
         end
@@ -785,6 +808,23 @@ region text
                 format_clock_fallback(st, mins)
                 st.dirty = 1
             end
+        end
+
+        if st.bar_solid_q8 ~= st.bar_target_q8 then
+            if st.bar_solid_q8 < st.bar_target_q8 then
+                if (st.bar_solid_q8 + 42) >= st.bar_target_q8 then
+                    st.bar_solid_q8 = st.bar_target_q8
+                else
+                    st.bar_solid_q8 += 42
+                end
+            else
+                if st.bar_solid_q8 <= 42 then
+                    st.bar_solid_q8 = 0
+                else
+                    st.bar_solid_q8 -= 42
+                end
+            end
+            st.dirty = 1
         end
 
         if st.toast_active ~= 0 and mono_ns >= st.toast_expire_ns then
@@ -1029,8 +1069,21 @@ region text
             if ly >= 160 and ly < 188 and lx >= 14 and lx < (QUICK_W - 14) then
                 return ZONE_QUICK_NIGHT
             end
-            if ly >= 196 and ly < 236 and lx >= 14 and lx < (QUICK_W - 14) then
-                return ZONE_QUICK_SHUTDOWN
+            if ly >= 196 and ly < 236 then
+                if lx >= 14 and lx < 148 then
+                    return ZONE_QUICK_SHUTDOWN
+                end
+                if lx >= 156 and lx < (QUICK_W - 14) then
+                    return ZONE_QUICK_REBOOT
+                end
+            end
+            if ly >= 256 and ly < 284 then
+                for ti in 0 ..< (3 as i32) do
+                    local tx: i32 = 16 + ti * 80
+                    if lx >= tx and lx < (tx + 76) then
+                        return ZONE_TEXT_SCALE_BASE + ti
+                    end
+                end
             end
             return ZONE_NONE
 
@@ -1195,6 +1248,27 @@ region text
             return ACTION_NONE
         end
 
+        if kind == proto.POINTER_DOWN and button == 2 then
+            if hz >= ZONE_APP_BASE and hz < (ZONE_APP_BASE + (MAX_CATALOG as i32)) then
+                st.pressed_zone = hz
+            end
+            return ACTION_NONE
+        end
+
+        if kind == proto.POINTER_UP and button == 2 then
+            local pz: i32 = st.pressed_zone
+            st.pressed_zone = ZONE_NONE
+            if pz >= ZONE_APP_BASE and pz < (ZONE_APP_BASE + (MAX_CATALOG as i32)) and pz == hz then
+                local idx: u32 = (pz - ZONE_APP_BASE) as u32
+                if idx < st.catalog_count and st.catalog[idx].is_overview == 0 and st.catalog[idx].path_len > 0 then
+                    out_act.kind = ACTION_PIN_APP
+                    out_act.path_len = ui.copy_bytes(&out_act.path[0], 64, &st.catalog[idx].path[0], st.catalog[idx].path_len as u32)
+                    return ACTION_PIN_APP
+                end
+            end
+            return ACTION_NONE
+        end
+
         if kind == proto.POINTER_DOWN and button == 1 then
             st.pressed_zone = hz
             if st.popover ~= POPOVER_NONE and hz == ZONE_NONE and y >= (BAR_HEIGHT_PT as i32) then
@@ -1316,6 +1390,13 @@ region text
                 out_act.panel_h = BAR_HEIGHT_PT
                 out_act.key_grab = 0
                 return out_act.kind
+            when ZONE_QUICK_REBOOT then
+                st.popover = POPOVER_NONE
+                st.dirty = 1
+                out_act.kind = ACTION_REBOOT
+                out_act.panel_h = BAR_HEIGHT_PT
+                out_act.key_grab = 0
+                return out_act.kind
             when ZONE_DMENU_BASE + 2 then
                 return trigger_path_launch(st, "/Applications/Terminal.app", 26, out_act)
             when ZONE_DMENU_BASE + 3 then
@@ -1365,6 +1446,13 @@ region text
                 out_act.accent = st.accent
                 out_act.scale_q16 = st.scale_q16
                 return out_act.kind
+            end
+            if pz >= ZONE_TEXT_SCALE_BASE and pz < (ZONE_TEXT_SCALE_BASE + 3) then
+                st.text_scale = (pz - ZONE_TEXT_SCALE_BASE) as u32
+                st.dirty = 1
+                out_act.kind = ACTION_SET_PREFS
+                out_act.text_scale = st.text_scale
+                return ACTION_SET_PREFS
             end
         end
 
@@ -1482,7 +1570,7 @@ region text
         local y_px: i32 = ui.scale_px(y_pt, q)
         local w_px: i32 = ui.scale_px_min1(w_pt, q)
         local h_px: i32 = ui.scale_px_min1(h_pt, q)
-        local rad_px: i32 = ui.scale_px_min1(8, q)
+        local rad_px: i32 = ui.scale_px_min1(10, q)
         local bar_h_px: i32 = ui.scale_px_min1(BAR_HEIGHT_PT as i32, q)
 
         // Clip popover shadow & caret below the 28pt top bar
@@ -1665,10 +1753,10 @@ region text
                             ui.set_rect(&r, ui.scale_px(tx, q), ui.scale_px(ty, q), ui.scale_px_min1(104, q), ui.scale_px_min1(96, q))
                             ui.draw_card(env.surface, &r, ui.scale_px_min1(8, q), pal.hover_bg, 0x44000000 | (accent500 & 0x00FFFFFF), 0)
                         end
-                        ui.set_rect(&r, ui.scale_px(tx + 30, q), ui.scale_px(ty + 10, q), ui.scale_px_min1(44, q), ui.scale_px_min1(44, q))
+                        ui.set_rect(&r, ui.scale_px(tx + 26, q), ui.scale_px(ty + 6, q), ui.scale_px_min1(52, q), ui.scale_px_min1(52, q))
                         ui.draw_icon(env, &r, &st.catalog[i].icon[0], st.catalog[i].icon_len as u64, pal.fg)
-                        ui.set_rect(&r, ui.scale_px(tx + 2, q), ui.scale_px(ty + 60, q), ui.scale_px_min1(100, q), ui.scale_px_min1(26, q))
-                        ui.draw_text(env, &r, &ts, &st.catalog[i].name[0], st.catalog[i].name_len as u64)
+                        ui.set_rect(&r, ui.scale_px(tx + 2, q), ui.scale_px(ty + 62, q), ui.scale_px_min1(100, q), ui.scale_px_min1(30, q))
+                        ui.draw_text_wrapped2(env, &r, &ts, &st.catalog[i].name[0], st.catalog[i].name_len as u64)
                     end
                     vis += 1
                 end
@@ -1945,7 +2033,7 @@ region text
 
         draw_popover_card(st, env, nx, NET_Y, pack_wh(NET_W, NET_H), (st.width_pt - 96) + 8)
 
-        // Status dot + "Wired Ethernet" + Connected/Offline switch
+        // Status dot + "Wired Network" + Connected/Offline switch
         local dot_c: u32 = green500
         if st.net_offline ~= 0 then dot_c = pal.fg_muted end
         ui.set_rect(&r, ui.scale_px(nx + 16, q), ui.scale_px(NET_Y + 26, q), ui.scale_px_min1(10, q), ui.scale_px_min1(10, q))
@@ -1956,7 +2044,7 @@ region text
         ts.fg = pal.fg
         ts.flags = 0
         ui.set_rect(&r, ui.scale_px(nx + 32, q), ui.scale_px(NET_Y + 14, q), ui.scale_px_min1(160, q), ui.scale_px_min1(34, q))
-        ui.draw_text(env, &r, &ts, "Wired Ethernet", 14)
+        ui.draw_text(env, &r, &ts, "Wired Network", 13)
 
         local net_swc: u32 = pal.track_off
         if st.net_offline == 0 then net_swc = accent500 end
@@ -1966,24 +2054,25 @@ region text
         ui.set_rect(&r, ui.scale_px(nx + 14, q), ui.scale_px(NET_Y + 54, q), ui.scale_px_min1(NET_W - 28, q), ui.scale_px_min1(70, q))
         ui.draw_card(env.surface, &r, ui.scale_px_min1(6, q), pal.card_bg, 0x1A000000, 0)
 
+        ts.face = font.FACE_SANS_SEMIBOLD as u32
+        ts.size_pt = 12
+        ts.fg = pal.fg
+        ts.flags = 0
+        ui.set_rect(&r, ui.scale_px(nx + 24, q), ui.scale_px(NET_Y + 66, q), ui.scale_px_min1(224, q), ui.scale_px_min1(20, q))
+        ui.draw_text(env, &r, &ts, "Wired Network", 13)
+
         ts.face = font.FACE_SANS_REGULAR as u32
         ts.size_pt = 12
         ts.fg = pal.fg_muted
         ts.flags = 0
-        ui.set_rect(&r, ui.scale_px(nx + 24, q), ui.scale_px(NET_Y + 60, q), ui.scale_px_min1(224, q), ui.scale_px_min1(20, q))
+        ui.set_rect(&r, ui.scale_px(nx + 24, q), ui.scale_px(NET_Y + 90, q), ui.scale_px_min1(224, q), ui.scale_px_min1(20, q))
         if st.net_offline == 0 then
-            ui.draw_text(env, &r, &ts, "Interface: virtio-net0 (Connected)", 34)
-            ui.set_rect(&r, ui.scale_px(nx + 24, q), ui.scale_px(NET_Y + 80, q), ui.scale_px_min1(224, q), ui.scale_px_min1(20, q))
-            ui.draw_text(env, &r, &ts, "IPv4: 10.0.2.15", 15)
-            ui.set_rect(&r, ui.scale_px(nx + 24, q), ui.scale_px(NET_Y + 100, q), ui.scale_px_min1(224, q), ui.scale_px_min1(20, q))
-            ui.draw_text(env, &r, &ts, "Gateway: 10.0.2.2", 17)
+            ui.draw_text(env, &r, &ts, "Connected", 9)
         else
-            ui.draw_text(env, &r, &ts, "Interface: virtio-net0 (Offline)", 32)
-            ui.set_rect(&r, ui.scale_px(nx + 24, q), ui.scale_px(NET_Y + 84, q), ui.scale_px_min1(224, q), ui.scale_px_min1(20, q))
-            ui.draw_text(env, &r, &ts, "Networking is disabled.", 23)
+            ui.draw_text(env, &r, &ts, "Disconnected (Offline)", 22)
         end
 
-        // Divider + Network Settings...
+        // Divider + Network Settings…
         ui.set_rect(&r, ui.scale_px(nx + 14, q), ui.scale_px(NET_Y + 132, q), ui.scale_px_min1(NET_W - 28, q), ui.scale_px_min1(1, q))
         ui.fill_box(env.surface, &r, 0, pal.divider)
 
@@ -1998,7 +2087,7 @@ region text
         ts.fg = pal.fg
         ts.flags = 0
         ui.set_rect(&r, ui.scale_px(nx + 44, q), ui.scale_px(NET_Y + 138, q), ui.scale_px_min1(200, q), ui.scale_px_min1(30, q))
-        ui.draw_text(env, &r, &ts, "Network Settings...", 19)
+        ui.draw_text(env, &r, &ts, "Network Settings…", 19)
     end
 
     // ========================================================================
@@ -2218,10 +2307,10 @@ region text
         ui.set_rect(&r, ui.scale_px(qx + 14, q), ui.scale_px(QUICK_Y + 191, q), ui.scale_px_min1(QUICK_W - 28, q), ui.scale_px_min1(1, q))
         ui.fill_box(env.surface, &r, 0, pal.divider)
 
-        // Row 5: Shut Down action button (y=228..264 -> E2E click at (848, 244))
+        // Row 5: Power actions — Shut Down… (left, x=762..896 -> E2E click at (848, 244)) + Restart… (right)
         local sbx: i32 = qx + 14
         local sby: i32 = QUICK_Y + 198
-        local sbw: i32 = QUICK_W - 28
+        local sbw: i32 = 134
         local sbh: i32 = 34
         local red500: u32 = color.accent_shade(color.ACCENT_RED as u32, color.SHADE_500 as u32)
         if st.hover_zone == ZONE_QUICK_SHUTDOWN then
@@ -2229,14 +2318,73 @@ region text
             ui.set_rect(&r, ui.scale_px(sbx, q), ui.scale_px(sby, q), ui.scale_px_min1(sbw, q), ui.scale_px_min1(sbh, q))
             ui.fill_box(env.surface, &r, ui.scale_px_min1(6, q), rhov)
         end
-        ui.set_rect(&r, ui.scale_px(sbx + 10, q), ui.scale_px(sby + 9, q), ui.scale_px_min1(16, q), ui.scale_px_min1(16, q))
+        ui.set_rect(&r, ui.scale_px(sbx + 8, q), ui.scale_px(sby + 9, q), ui.scale_px_min1(16, q), ui.scale_px_min1(16, q))
         ui.draw_icon(env, &r, "system-shutdown-symbolic", 24, red500)
         ts.face = font.FACE_SANS_SEMIBOLD as u32
-        ts.size_pt = 13
+        ts.size_pt = 12
         ts.fg = pal.fg
         ts.flags = 0
-        ui.set_rect(&r, ui.scale_px(sbx + 34, q), ui.scale_px(sby, q), ui.scale_px_min1(sbw - 40, q), ui.scale_px_min1(sbh, q))
-        ui.draw_text(env, &r, &ts, "Shut Down...", 12)
+        ui.set_rect(&r, ui.scale_px(sbx + 30, q), ui.scale_px(sby, q), ui.scale_px_min1(sbw - 34, q), ui.scale_px_min1(sbh, q))
+        ui.draw_text(env, &r, &ts, "Shut Down…", 12)
+
+        local rbx: i32 = qx + 156
+        local rbw: i32 = (QUICK_W - 14) - 156
+        if st.hover_zone == ZONE_QUICK_REBOOT then
+            ui.set_rect(&r, ui.scale_px(rbx, q), ui.scale_px(sby, q), ui.scale_px_min1(rbw, q), ui.scale_px_min1(sbh, q))
+            ui.fill_box(env.surface, &r, ui.scale_px_min1(6, q), pal.hover_bg)
+        end
+        ui.set_rect(&r, ui.scale_px(rbx + 8, q), ui.scale_px(sby + 9, q), ui.scale_px_min1(16, q), ui.scale_px_min1(16, q))
+        ui.draw_icon(env, &r, "system-reboot-symbolic", 22, pal.fg_muted)
+        ts.face = font.FACE_SANS_SEMIBOLD as u32
+        ts.size_pt = 12
+        ts.fg = pal.fg
+        ts.flags = 0
+        ui.set_rect(&r, ui.scale_px(rbx + 30, q), ui.scale_px(sby, q), ui.scale_px_min1(rbw - 34, q), ui.scale_px_min1(sbh, q))
+        ui.draw_text(env, &r, &ts, "Restart…", 10)
+
+        // Divider hairline + Row 6: Text Size (Default | Large | Larger)
+        ui.set_rect(&r, ui.scale_px(qx + 14, q), ui.scale_px(QUICK_Y + 236, q), ui.scale_px_min1(QUICK_W - 28, q), ui.scale_px_min1(1, q))
+        ui.fill_box(env.surface, &r, 0, pal.divider)
+
+        ts.face = font.FACE_SANS_MEDIUM as u32
+        ts.size_pt = 11
+        ts.fg = pal.fg_muted
+        ts.flags = 0
+        ui.set_rect(&r, ui.scale_px(qx + 16, q), ui.scale_px(QUICK_Y + 240, q), ui.scale_px_min1(160, q), ui.scale_px_min1(16, q))
+        ui.draw_text(env, &r, &ts, "Text Size", 9)
+
+        ts.face = font.FACE_SANS_SEMIBOLD as u32
+        ts.size_pt = 11
+        ts.flags = ui.TEXT_CENTER
+        for ti in 0 ..< (3 as i32) do
+            local tx: i32 = qx + 16 + ti * 80
+            local ty: i32 = QUICK_Y + 258
+            local active: bool = (st.text_scale == (ti as u32))
+            local lbl: *const u8 = "Default"
+            local llen: u64 = 7
+            match ti
+            when 0 then
+                lbl = "Default"
+                llen = 7
+            when 1 then
+                lbl = "Large"
+                llen = 5
+            else
+                lbl = "Larger"
+                llen = 6
+            end
+            local pbg: u32 = pal.pill_bg
+            ts.fg = pal.fg
+            if active then
+                pbg = accent500
+                ts.fg = 0xFFFFFFFF
+            elseif st.hover_zone == (ZONE_TEXT_SCALE_BASE + ti) then
+                pbg = pal.hover_bg
+            end
+            ui.set_rect(&r, ui.scale_px(tx, q), ui.scale_px(ty, q), ui.scale_px_min1(76, q), ui.scale_px_min1(24, q))
+            ui.draw_card(env.surface, &r, ui.scale_px_min1(6, q), pbg, 0x22000000, 0)
+            ui.draw_text(env, &r, &ts, lbl, llen)
+        end
     end
 
     // ========================================================================
@@ -2312,13 +2460,20 @@ region text
             flags = 0
         }
 
-        // 2. Top 28pt Pantheon bar background
+        // 2. Top 28pt Pantheon bar background (smoothly blended via bar_solid_q8: 0=scrim .. 255=solid black)
         local shadow_bit: u32 = 0
-        if st.has_maximized ~= 0 then
+        local solid_t: u32 = st.bar_solid_q8
+        if solid_t >= 255 then
             ui.fill_box(s, &r, 0, 0xFF000000)
         else
-            shadow_bit = ui.TEXT_SHADOW
-            ui.draw_grad_rect(s, &r, 0x58000000, 0x08000000)
+            local top_a: u32 = 0x58 + (((0xFF - 0x58) * solid_t + 127) >> 8)
+            local bot_a: u32 = 0x08 + (((0xFF - 0x08) * solid_t + 127) >> 8)
+            if top_a > 255 then top_a = 255 end
+            if bot_a > 255 then bot_a = 255 end
+            ui.draw_grad_rect(s, &r, top_a << 24, bot_a << 24)
+            if solid_t < 160 then
+                shadow_bit = ui.TEXT_SHADOW
+            end
         end
 
         // 3. Left: "Applications" button

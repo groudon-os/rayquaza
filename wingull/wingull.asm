@@ -93,6 +93,7 @@ KEY_TIMER        = 3
 FONT_CACHE_CAP   = 262144
 VEC_SCRATCH_CAP  = 524288
 CLOCK_TICK_NS    = 1000000000
+ANIM_TICK_NS     = 16000000
 
 struct HostState, layout=c
     port_h:         u64         // +0x00
@@ -140,6 +141,7 @@ region bss, write, nobits, align=16
     font_svc:     reserve u8[font.Service.SIZE]
     open_req:     reserve u8[proto.OpenRequest.SIZE]
     prefs_req:    reserve u8[proto.PrefsRequest.SIZE]
+    pin_req:      reserve u8[proto.LaunchRequest.SIZE]
     rx_buf:       reserve u8[ipc.CHAN_MAX_MSG_BYTES]
     rx_handle:    reserve u64
     port_evs:     reserve u8[8 * ipc.PortEvent.SIZE]
@@ -322,6 +324,7 @@ region text, exec, align=16
                         mem32[t0 + proto.PrefsRequest.dock_intellihide] = t1:32
                         mem32[t0 + proto.PrefsRequest.onboarding_done] = t1:32
                         mem32[t0 + proto.PrefsRequest.dock_icon_size] = t1:32
+                        t1:32 = mem32[ap + core.Action.text_scale]
                         mem32[t0 + proto.PrefsRequest.text_scale] = t1:32
                         t1:32 = mem32[ap + core.Action.clock_24h]
                         mem32[t0 + proto.PrefsRequest.clock_24h] = t1:32
@@ -341,6 +344,48 @@ region text, exec, align=16
                         a2 = 0
                         a3 = 0
                         invoke window.send_header
+                    end
+
+                when core.ACTION_REBOOT then
+                    addr @t0, hst
+                    t0:32 = mem32[t0 + HostState.has_shell]
+                    if t0:32 ~= 0 then
+                        movi @a0, HANDLE_SHELL_CTL
+                        a1 = proto.SHELL_REBOOT
+                        a2 = 0
+                        a3 = 0
+                        invoke window.send_header
+                    end
+
+                when core.ACTION_PIN_APP then
+                    addr @t0, hst
+                    t0:32 = mem32[t0 + HostState.has_shell]
+                    if t0:32 ~= 0 then
+                        addr @a0, pin_req
+                        a1 = proto.LaunchRequest.SIZE
+                        invoke mem.zero
+                        addr @t0, pin_req
+                        t1 = proto.SHELL_PIN_APP
+                        mem16[t0 + proto.Header.kind] = t1
+                        t1 = proto.LaunchRequest.SIZE
+                        mem32[t0 + proto.Header.size] = t1:32
+                        a2:32 = mem32[ap + core.Action.path_len]
+                        if a2:32 >u 63 then
+                            a2 = 63
+                        end
+                        mem32[t0 + proto.LaunchRequest.path_len] = a2:32
+                        if a2:32 ~= 0 then
+                            a0 := t0
+                            a0 += proto.LaunchRequest.path
+                            a1 := ap
+                            a1 += core.Action.path
+                            invoke mem.copy
+                        end
+                        movi @a0, HANDLE_SHELL_CTL
+                        addr @a1, pin_req
+                        a2 = proto.LaunchRequest.SIZE
+                        a3 = 0
+                        invoke window.send_raw
                     end
                 end
             end
@@ -439,7 +484,7 @@ region text, exec, align=16
             ret
         end
 
-    // arm_clock_timer() — arms 1-second timer for live clock update (0% idle CPU)
+    // arm_clock_timer() — arms 16ms timer during bar fade or 1s idle clock timer (0% idle CPU)
     align 4
     arm_clock_timer:
         do
@@ -447,8 +492,15 @@ region text, exec, align=16
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
             frame save abi.lr, align 16
                 invoke usys.u_clock_monotonic
-                movi @t1, CLOCK_TICK_NS
                 a2 := r0
+                addr @t0, pstate
+                a0:32 = mem32[t0 + core.PanelState.bar_solid_q8]
+                a1:32 = mem32[t0 + core.PanelState.bar_target_q8]
+                if a0:32 ~= a1:32 then
+                    movi @t1, ANIM_TICK_NS
+                else
+                    movi @t1, CLOCK_TICK_NS
+                end
                 a2 += t1
                 a0 = sc.SYS_PORT_TIMER
                 addr @t0, hst
@@ -641,6 +693,12 @@ region text, exec, align=16
                         addr @a0, pstate
                         addr @a1, rx_buf
                         invoke core.on_window_list
+                        addr @t0, pstate
+                        a0:32 = mem32[t0 + core.PanelState.bar_solid_q8]
+                        a1:32 = mem32[t0 + core.PanelState.bar_target_q8]
+                        if a0:32 ~= a1:32 then
+                            invoke arm_clock_timer
+                        end
                     end
                 when proto.SHELL_APP_CATALOG then
                     if blen >=u proto.AppCatalogHeader.SIZE then

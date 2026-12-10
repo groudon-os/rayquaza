@@ -181,7 +181,7 @@ region text
 
     export function resolve_popover_palette(theme: u32, accent500: u32, out: *PopoverPalette)
         if theme == (color.THEME_DARK as u32) then
-            out.bg           = 0xFA2C2C2C
+            out.bg           = 0xFC303030
             out.border       = 0x70000000
             out.highlight    = 0x20FFFFFF
             out.fg           = 0xFFF2F2F2
@@ -196,7 +196,7 @@ region text
             out.hover_bg     = 0x30000000 | (accent500 & 0x00FFFFFF)
             out.shadow_alpha = 124
         else
-            out.bg           = 0xFAF7F7F7
+            out.bg           = 0xFCFFFFFF
             out.border       = 0x38000000
             out.highlight    = 0xB8FFFFFF
             out.fg           = 0xFF2E3436
@@ -469,6 +469,80 @@ region text
         s.clip_y0 = old_cy0
         s.clip_x1 = old_cx1
         s.clip_y1 = old_cy1
+    end
+
+    export function draw_text_wrapped2(env: *const RenderEnv, r: *const Rect, ts: *const TextStyle, ptr: *const u8, len: u64)
+        if (env.fonts as u64) == 0 or len == 0 then return end
+        if r.w <= 0 or r.h <= 0 then return end
+
+        local ppem_q6: u32 = ((ts.size_pt * ts.scale_q16) + 512) >> 10
+        local dp: font.DrawParams = {
+            face = ts.face,
+            ppem_q6 = ppem_q6,
+            ..0
+        }
+        local tw_px: i32 = (font.measure_text(env.fonts, &dp, ptr, len) + 63) >> 6
+        if tw_px <= r.w then
+            draw_text(env, r, ts, ptr, len)
+            return
+        end
+
+        // Find the last ASCII space whose prefix fits within r.w
+        local split: u64 = 0
+        for i in 1 ..< len do
+            if ptr[i] == 32 then
+                local w1: i32 = (font.measure_text(env.fonts, &dp, ptr, i) + 63) >> 6
+                if w1 <= r.w then
+                    split = i
+                else
+                    break
+                end
+            end
+        end
+
+        if split == 0 then
+            draw_text(env, r, ts, ptr, len)
+            return
+        end
+
+        local l2_start: u64 = split + 1
+        while l2_start < len and ptr[l2_start] == 32 do
+            l2_start += 1
+        end
+        if l2_start >= len then
+            draw_text(env, r, ts, ptr, split)
+            return
+        end
+        local l2_len: u64 = len - l2_start
+
+        local lm: font.LineMetrics
+        local lh: i32 = ((ppem_q6 >> 6) as i32) + 2
+        if font.line_metrics(env.fonts, ts.face, ppem_q6, &lm) == 0 then
+            if lm.line_h_px > 0 then lh = lm.line_h_px end
+        end
+
+        local r1: Rect
+        local r2: Rect
+        local total_h: i32 = lh * 2
+        if total_h <= r.h then
+            local y0: i32 = r.y + ((r.h - total_h) >> 1)
+            set_rect(&r1, r.x, y0, r.w, lh)
+            set_rect(&r2, r.x, y0 + lh, r.w, lh)
+        else
+            local half_h: i32 = r.h >> 1
+            set_rect(&r1, r.x, r.y, r.w, half_h)
+            set_rect(&r2, r.x, r.y + half_h, r.w, r.h - half_h)
+        end
+
+        local ts2: TextStyle = {
+            face = ts.face,
+            size_pt = ts.size_pt,
+            scale_q16 = ts.scale_q16,
+            fg = ts.fg,
+            flags = ts.flags
+        }
+        draw_text(env, &r1, &ts2, ptr, split)
+        draw_text(env, &r2, &ts2, &ptr[l2_start], l2_len)
     end
 
     export function draw_icon(env: *const RenderEnv, r: *const Rect, name: *const u8, nlen: u64, tint_argb: u32)
