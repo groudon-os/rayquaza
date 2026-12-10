@@ -253,6 +253,8 @@ end
 // ============================================================================
 
 region rodata, align=8
+    name_wp_light_qoi:    byte "default_light.qoi", 0
+    name_wp_dark_qoi:     byte "default_dark.qoi", 0
     name_wp_light:        byte "default_light.png", 0
     name_wp_dark:         byte "default_dark.png", 0
     name_full_icons_gvp:  byte "icons.gvp", 0
@@ -1671,22 +1673,33 @@ region text, align=16
             ret
         end
 
-    // load_builtin_wallpaper(which: u32) — 0=default_light.png, 1=default_dark.png, 2=fallback gradient
+    // load_builtin_wallpaper(which: u32) — 0=default_light.{qoi,png}, 1=default_dark.{qoi,png}, 2=fallback gradient
     align 4
     load_builtin_wallpaper:
         do
             let a0 @ abi.arg0, a1 @ abi.arg1, r0 @ abi.ret0, r1 @ abi.ret1
-            frame save abi.lr, align 16
-                if a0:32 == 2 then
+            frame save abi.lr, abi.s0, align 16
+                let which @ abi.s0
+                which := a0
+                if which:32 == 2 then
                     invoke fill_fallback_wallpaper
                     goto .done
                 end
-                if a0:32 == 1 then
-                    addr @a0, name_wp_dark
+                // Prefer lossless fast-decode QOI when present in rayquaza.grd, fallback to PNG
+                if which:32 == 1 then
+                    addr @a0, name_wp_dark_qoi
                 else
-                    addr @a0, name_wp_light
+                    addr @a0, name_wp_light_qoi
                 end
                 invoke grd1_find
+                if r0 == 0 then
+                    if which:32 == 1 then
+                        addr @a0, name_wp_dark
+                    else
+                        addr @a0, name_wp_light
+                    end
+                    invoke grd1_find
+                end
                 if r0 ~= 0 then
                     a0 := r0
                     a1 := r1
