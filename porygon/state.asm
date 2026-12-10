@@ -35,6 +35,7 @@ KEY_INPUT              = 2
 KEY_PRESENT            = 3
 KEY_RETRY_TIMER        = 4
 KEY_ANIM_TIMER         = 5
+KEY_CURSOR_ANIM_TIMER  = 6
 KEY_CLIENT_BASE        = 0x100
 
 MAX_SURFACES           = proto.MAX_SURFACES
@@ -43,7 +44,7 @@ DEFAULT_WORKSPACES     = 2
 MAX_DIRTY_RECTS        = 16
 CURSOR_LOGICAL_PT      = 24
 CURSOR_MAX_PX          = 96
-CURSOR_KIND_COUNT      = 14
+CURSOR_KIND_COUNT      = 24
 SHADOW_MARGIN_PT       = 36
 DOCK_CLEARANCE_PT      = 76
 CLIPBOARD_MAX_BYTES    = ipc.CHAN_MAX_MSG_BYTES - proto.Header.SIZE
@@ -241,9 +242,12 @@ struct CompositorState, layout=c
     overview_drag_start_y: i32      // +0x2B0  pointer px Y when overview drag began
     overview_dragging:   u32        // +0x2B4  1 once overview drag exceeded threshold
     font_ready:          u32        // +0x2B8  1 once FontService initialized from fonts.gfnt
-    _pad_p3b:            u32        // +0x2BC  8-byte tail alignment
+    cursor_anim_armed:   u32        // +0x2BC  1 while one-shot KEY_CURSOR_ANIM_TIMER is armed
+    cursor_anim_timer_id: u64       // +0x2C0  timer ID from SYS_PORT_TIMER (for immediate cancel on static switch)
+    cursor_active_stride: u32       // +0x2C8  src_stride_px for active cursor (CURSOR_MAX_PX static, cpx animated)
+    cursor_active_anim:  u32        // +0x2CC  1 while active cursor is animated (frame_count > 1)
 end
-assert CompositorState.SIZE == 0x2C0
+assert CompositorState.SIZE == 0x2D0
 assert CompositorState.ALIGN == 8
 
 // ============================================================================

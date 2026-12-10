@@ -33,10 +33,32 @@ import "user/rayquaza/porygon/state.asm" as pstate
 BLUR_SCRATCH_PX          = 8192       // 32 KiB scratch row (covers up to 8K displays)
 BLUR_CORNER_MAX_PX       = 48         // Max corner radius (px) saved for SDF-masked rounded blur (36 KiB BSS)
 CURSOR_SCRATCH_BYTES     = 524288     // 512 KiB temporary VMO for GVEC cursor rasterization
-CURSOR_CACHE_SLOTS       = 8          // Up to 8 cached cursor sprites at live scale_q16
+CURSOR_CACHE_SLOTS       = 8          // Up to 8 cached static cursor sprites at live scale_q16
+CURSOR_ANIM_MAX_FRAMES   = 32         // Maximum pre-rasterized frames per animated cursor
+CURSOR_ANIM_DEFAULT_MS   = 40         // Default frame delay (ms) if GVEC omits delay
+CURSOR_ANIM_MIN_MS       = 16         // Lower bound on animation timer interval (ms)
+NS_PER_MS                = 1000000    // Nanoseconds per millisecond
 RETRY_DELAY_NS           = 8000000    // 8 ms retry timer on ERR_AGAIN backpressure
 WALLPAPER_MAX_DIM        = 4096       // Maximum supported bitmap wallpaper dimension (W or H)
 WALLPAPER_GVEC_HEADROOM  = 2097152    // 2 MiB parser/rasterizer headroom beyond GVEC stage buffer
+
+struct AnimCursorCache, layout=c
+    vmo:            u64                                 // +0x00 RW VmObj handle (0 if none)
+    va:             u64                                 // +0x08 mapped VA
+    bytes:          u64                                 // +0x10 allocated page-aligned VMO byte size
+    start_ns:       u64                                 // +0x18 monotonic start ns when animation began
+    kind:           u32                                 // +0x20 CURSOR_* (0xFFFFFFFF = none)
+    scale_q16:      u32                                 // +0x24 scale_q16 for which cache is valid
+    cpx:            u32                                 // +0x28 rendered frame width/height in px
+    frame_count:    u32                                 // +0x2C 0..CURSOR_ANIM_MAX_FRAMES
+    frame_idx:      u32                                 // +0x30 current active frame index
+    total_ms:       u32                                 // +0x34 sum of frame_delays[0..frame_count) in ms
+    hx_px:          i32                                 // +0x38 scaled hotspot X in physical px
+    hy_px:          i32                                 // +0x3C scaled hotspot Y in physical px
+    frame_delays:   u32[CURSOR_ANIM_MAX_FRAMES]         // +0x40 per-frame delay in ms (128 B)
+end
+assert AnimCursorCache.SIZE == 0xC0
+assert AnimCursorCache.ALIGN == 8
 
 // ============================================================================
 // Machine-Checked Routine Contracts
@@ -162,11 +184,43 @@ contract draw_fallback_cursor
     stack_net 0
 end
 
+contract compute_gvec_hotspot_px
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 192
+    stack_net 0
+end
+
+contract arm_cursor_anim_timer
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 128
+    stack_net 0
+end
+
+contract update_cursor_animation_state
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
 contract ensure_cursor_rendered
     inputs    abi.arg0
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 6656
+    stack_max 7168
+    stack_net 0
+end
+
+contract tick_cursor_animation
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 7424
     stack_net 0
 end
 
@@ -174,7 +228,7 @@ contract render_cursor_bitmap
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 6784
+    stack_max 7296
     stack_net 0
 end
 
@@ -278,7 +332,7 @@ contract compose_and_present
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 7168
+    stack_max 7680
     stack_net 0
 end
 
@@ -295,37 +349,58 @@ region rodata, align=8
     name_icons_gvp:       byte "core_icons.gvp", 0
     name_fonts_gfnt:      byte "fonts.gfnt", 0
 
-    name_cur_default:     byte "cursor-default", 0
-    name_cur_pointer:     byte "cursor-pointer", 0
-    name_cur_text:        byte "cursor-text", 0
-    name_cur_move:        byte "cursor-move", 0
-    name_cur_ew:          byte "cursor-ew-resize", 0
-    name_cur_ns:          byte "cursor-ns-resize", 0
-    name_cur_nwse:        byte "cursor-nwse-resize", 0
-    name_cur_nesw:        byte "cursor-nesw-resize", 0
-    name_cur_grab:        byte "cursor-grab", 0
-    name_cur_grabbing:    byte "cursor-grabbing", 0
-    name_cur_crosshair:   byte "cursor-crosshair", 0
-    name_cur_copy:        byte "cursor-copy", 0
-    name_cur_not_allowed: byte "cursor-not-allowed", 0
-    name_cur_wait:        byte "cursor-wait", 0
+    name_cur_default:       byte "cursor-default", 0
+    name_cur_pointer:       byte "cursor-pointer", 0
+    name_cur_text:          byte "cursor-text", 0
+    name_cur_move:          byte "cursor-move", 0
+    name_cur_ew:            byte "cursor-ew-resize", 0
+    name_cur_ns:            byte "cursor-ns-resize", 0
+    name_cur_nwse:          byte "cursor-nwse-resize", 0
+    name_cur_nesw:          byte "cursor-nesw-resize", 0
+    name_cur_grab:          byte "cursor-grab", 0
+    name_cur_grabbing:      byte "cursor-grabbing", 0
+    name_cur_crosshair:     byte "cursor-crosshair", 0
+    name_cur_copy:          byte "cursor-copy", 0
+    name_cur_not_allowed:   byte "cursor-not-allowed", 0
+    name_cur_wait:          byte "cursor-wait", 0
+    name_cur_progress:      byte "cursor-progress", 0
+    name_cur_help:          byte "cursor-help", 0
+    name_cur_alias:         byte "cursor-alias", 0
+    name_cur_cell:          byte "cursor-cell", 0
+    name_cur_context_menu:  byte "cursor-context-menu", 0
+    name_cur_no_drop:       byte "cursor-no-drop", 0
+    name_cur_all_scroll:    byte "cursor-all-scroll", 0
+    name_cur_vertical_text: byte "cursor-vertical-text", 0
+    name_cur_zoom_in:       byte "cursor-zoom-in", 0
+    name_cur_zoom_out:      byte "cursor-zoom-out", 0
 
-    // Logical 24pt hotspot (hx, hy) pairs for CURSOR_DEFAULT (0) .. CURSOR_WAIT (13)
+    // Fallback logical 24pt hotspot (hx, hy) pairs for CURSOR_DEFAULT (0) .. CURSOR_ZOOM_OUT (23)
+    // Used only if a GVEC cursor omits `hotspot` metadata or fails inspection.
     cursor_hot_tbl:
-        byte  7,  3     // 0:  CURSOR_DEFAULT
-        byte  6,  2     // 1:  CURSOR_POINTER
-        byte 12, 12     // 2:  CURSOR_TEXT
-        byte 12, 12     // 3:  CURSOR_MOVE
+        byte  7,  4     // 0:  CURSOR_DEFAULT
+        byte  9,  5     // 1:  CURSOR_POINTER
+        byte 11, 10     // 2:  CURSOR_TEXT
+        byte  7,  4     // 3:  CURSOR_MOVE
         byte 12, 12     // 4:  CURSOR_EW_RESIZE
-        byte 12, 12     // 5:  CURSOR_NS_RESIZE
-        byte 12, 12     // 6:  CURSOR_NWSE_RESIZE
-        byte 12, 12     // 7:  CURSOR_NESW_RESIZE
-        byte 12, 12     // 8:  CURSOR_GRAB
-        byte 12, 12     // 9:  CURSOR_GRABBING
-        byte 12, 12     // 10: CURSOR_CROSSHAIR
-        byte  7,  3     // 11: CURSOR_COPY
-        byte 12, 12     // 12: CURSOR_NOT_ALLOWED
-        byte 12, 12     // 13: CURSOR_WAIT
+        byte 12, 11     // 5:  CURSOR_NS_RESIZE
+        byte 12, 11     // 6:  CURSOR_NWSE_RESIZE
+        byte 12, 11     // 7:  CURSOR_NESW_RESIZE
+        byte 12,  7     // 8:  CURSOR_GRAB
+        byte  9,  9     // 9:  CURSOR_GRABBING
+        byte 12, 11     // 10: CURSOR_CROSSHAIR
+        byte  9,  9     // 11: CURSOR_COPY
+        byte  7,  4     // 12: CURSOR_NOT_ALLOWED
+        byte 12, 10     // 13: CURSOR_WAIT
+        byte  7,  4     // 14: CURSOR_PROGRESS
+        byte  7,  4     // 15: CURSOR_HELP
+        byte  9,  9     // 16: CURSOR_ALIAS
+        byte 12, 11     // 17: CURSOR_CELL
+        byte  7,  4     // 18: CURSOR_CONTEXT_MENU
+        byte  9,  9     // 19: CURSOR_NO_DROP
+        byte 12, 11     // 20: CURSOR_ALL_SCROLL
+        byte 11, 11     // 21: CURSOR_VERTICAL_TEXT
+        byte 10, 10     // 22: CURSOR_ZOOM_IN
+        byte 10, 10     // 23: CURSOR_ZOOM_OUT
 
     str_cur_log_pfx:      byte "[porygon] cursor=", 0
     str_cur_nl:           byte "\n", 0
@@ -335,7 +410,10 @@ region bss, nobits, align=16
     cursor_cache_kinds:    reserve u32[CURSOR_CACHE_SLOTS]
     cursor_cache_rendered: reserve u8[CURSOR_CACHE_SLOTS]
     cursor_cache_next:     reserve u32
-    cursor_cache_pixels:  reserve u32[CURSOR_CACHE_SLOTS * pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX]
+    cursor_cache_hx_px:    reserve i32[CURSOR_CACHE_SLOTS]
+    cursor_cache_hy_px:    reserve i32[CURSOR_CACHE_SLOTS]
+    cursor_cache_pixels:   reserve u32[CURSOR_CACHE_SLOTS * pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX]
+    anim_cur:              reserve u8[AnimCursorCache.SIZE]
     blur_scratch:         reserve u32[BLUR_SCRATCH_PX]
     corner_save_buf:      reserve u32[4 * BLUR_CORNER_MAX_PX * BLUR_CORNER_MAX_PX]
     z_order_list:         reserve u32[pstate.MAX_SURFACES]
@@ -1978,6 +2056,36 @@ region text, align=16
             elseif k == proto.CURSOR_WAIT then
                 addr @r0, name_cur_wait
                 r1 = 11
+            elseif k == proto.CURSOR_PROGRESS then
+                addr @r0, name_cur_progress
+                r1 = 15
+            elseif k == proto.CURSOR_HELP then
+                addr @r0, name_cur_help
+                r1 = 11
+            elseif k == proto.CURSOR_ALIAS then
+                addr @r0, name_cur_alias
+                r1 = 12
+            elseif k == proto.CURSOR_CELL then
+                addr @r0, name_cur_cell
+                r1 = 11
+            elseif k == proto.CURSOR_CONTEXT_MENU then
+                addr @r0, name_cur_context_menu
+                r1 = 19
+            elseif k == proto.CURSOR_NO_DROP then
+                addr @r0, name_cur_no_drop
+                r1 = 14
+            elseif k == proto.CURSOR_ALL_SCROLL then
+                addr @r0, name_cur_all_scroll
+                r1 = 17
+            elseif k == proto.CURSOR_VERTICAL_TEXT then
+                addr @r0, name_cur_vertical_text
+                r1 = 20
+            elseif k == proto.CURSOR_ZOOM_IN then
+                addr @r0, name_cur_zoom_in
+                r1 = 14
+            elseif k == proto.CURSOR_ZOOM_OUT then
+                addr @r0, name_cur_zoom_out
+                r1 = 15
             else
                 addr @r0, name_cur_default
                 r1 = 14
@@ -2346,9 +2454,188 @@ region text, align=16
             ret
         end
 
+    // compute_gvec_hotspot_px(doc_info_ptr, cpx, kind, scale_q16) -> (ret0=hx_px, ret1=hy_px)
+    // Scales GVEC DocumentInfo hotspot from canvas_w/h_q16 to rendered pixel size cpx;
+    // falls back to cursor_hot_tbl scaled by scale_q16 only if GVEC lacks hotspot metadata.
+    align 4
+    compute_gvec_hotspot_px:
+        do
+            let doc_p @ abi.s0, cpx @ abi.s1, kind @ abi.s2, sc_q @ abi.s3, hx @ abi.s4
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+                doc_p := a0
+                cpx:32 := a1:32
+                kind:32 := a2:32
+                sc_q:32 := a3:32
+
+                if doc_p ~= 0 then
+                    t0:32 = mem32[doc_p + vector.DocumentInfo.flags]
+                    t0 &= vector.DOC_FLAG_HAS_HOTSPOT
+                    if t0 ~= 0 then
+                        a1 = mem64[doc_p + vector.DocumentInfo.canvas_w_q16]
+                        t1 = mem64[doc_p + vector.DocumentInfo.canvas_h_q16]
+                        if a1 >s 0 then
+                            if t1 >s 0 then
+                                a0 = mem64[doc_p + vector.DocumentInfo.hotspot_x_q16]
+                                if a0 <=s 0 then
+                                    hx = 0
+                                else
+                                    a0 *= cpx
+                                    t0 := a1
+                                    t0 >>= 1
+                                    a0 += t0
+                                    invoke math.divide_unsigned_64
+                                    hx := r0
+                                    if hx >=u cpx then
+                                        hx := cpx
+                                        hx -= 1
+                                    end
+                                end
+
+                                a1 = mem64[doc_p + vector.DocumentInfo.canvas_h_q16]
+                                a0 = mem64[doc_p + vector.DocumentInfo.hotspot_y_q16]
+                                if a0 <=s 0 then
+                                    r1 = 0
+                                else
+                                    a0 *= cpx
+                                    t0 := a1
+                                    t0 >>= 1
+                                    a0 += t0
+                                    invoke math.divide_unsigned_64
+                                    if r0 >=u cpx then
+                                        r0 := cpx
+                                        r0 -= 1
+                                    end
+                                    r1 := r0
+                                end
+                                r0 := hx
+                                goto .done
+                            end
+                        end
+                    end
+                end
+
+                // Fallback to logical 24pt table scaled by scale_q16
+                a0 := kind
+                invoke cursor_hotspot_pt
+                a0 := r0
+                doc_p := r1                     // save hy_pt before writing a1/a2
+                a1 := sc_q
+                invoke math.scale_q16
+                hx := r0
+                a0 := doc_p
+                a1 := sc_q
+                invoke math.scale_q16
+                r1 := r0
+                r0 := hx
+            .done:
+            end
+            ret
+        end
+
+    // arm_cursor_anim_timer(delay_ms: u32) — arms one-shot KEY_CURSOR_ANIM_TIMER if not already armed
+    align 4
+    arm_cursor_anim_timer:
+        do
+            let dms @ abi.s0
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            addr @t0, pstate.comp
+            t1:32 = mem32[t0 + pstate.CompositorState.cursor_anim_armed]
+            if t1:32 ~= 0 then
+                ret
+            end
+
+            frame save abi.lr, abi.s0, align 16
+                dms:32 := a0:32
+                if dms == 0 then
+                    dms = CURSOR_ANIM_DEFAULT_MS
+                elseif dms <u CURSOR_ANIM_MIN_MS then
+                    dms = CURSOR_ANIM_MIN_MS
+                end
+
+                invoke usys.u_clock_monotonic
+                a2 := dms
+                movi @t1, NS_PER_MS
+                a2 *= t1
+                a2 += r0
+
+                a0 = sc.SYS_PORT_TIMER
+                addr @t0, pstate.comp
+                a1 = mem64[t0 + pstate.CompositorState.port_h]
+                a3 = pstate.KEY_CURSOR_ANIM_TIMER
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 == err.OK then
+                    addr @t0, pstate.comp
+                    t1 = 1
+                    mem32[t0 + pstate.CompositorState.cursor_anim_armed] = t1:32
+                    mem64[t0 + pstate.CompositorState.cursor_anim_timer_id] = r0
+                end
+            end
+            ret
+        end
+
+    // update_cursor_animation_state()
+    // Arms one-shot KEY_CURSOR_ANIM_TIMER ONLY while an animated cursor (frame_count > 1) is active;
+    // cancels any pending timer immediately when switching back to a static cursor (strict 0% idle CPU!).
+    align 4
+    update_cursor_animation_state:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let t0 @ abi.t0, t1 @ abi.t1
+
+            frame save abi.lr, align 16
+                addr @t0, pstate.comp
+                t1:32 = mem32[t0 + pstate.CompositorState.cursor_active_anim]
+                if t1:32 ~= 0 then
+                    addr @a1, anim_cur
+                    a2:32 = mem32[a1 + AnimCursorCache.frame_count]
+                    if a2:32 >u 1 then
+                        t1:32 = mem32[t0 + pstate.CompositorState.cursor_anim_armed]
+                        if t1:32 == 0 then
+                            a3:32 = mem32[a1 + AnimCursorCache.frame_idx]
+                            if a3:32 >=u a2:32 then
+                                a3 = 0
+                            end
+                            a1 += AnimCursorCache.frame_delays
+                            a0:32 = mem32[a1 + a3 * 4]
+                            invoke arm_cursor_anim_timer
+                        end
+                        goto .done
+                    end
+                end
+
+                // Static cursor active: cancel any pending cursor animation timer -> 0% idle CPU!
+                addr @t0, pstate.comp
+                t1:32 = mem32[t0 + pstate.CompositorState.cursor_anim_armed]
+                if t1:32 ~= 0 then
+                    a2 = mem64[t0 + pstate.CompositorState.cursor_anim_timer_id]
+                    t1 = 0
+                    mem32[t0 + pstate.CompositorState.cursor_anim_armed] = t1:32
+                    mem64[t0 + pstate.CompositorState.cursor_anim_timer_id] = t1
+                    if a2 ~= 0 then
+                        a0 = sc.SYS_PORT_CANCEL
+                        a1 = mem64[t0 + pstate.CompositorState.port_h]
+                        a3 = 0
+                        a4 = 0
+                        a5 = 0
+                        invoke usys.u_syscall5
+                    end
+                end
+            .done:
+            end
+            ret
+        end
+
     // ensure_cursor_rendered(kind: u32)
-    // Caches up to 8 GVEC cursor sprites at live scale_q16 (invalidated on scale change),
-    // tracks scaled hotspot (hx, hy), and falls back cleanly to geometric cursor if absent.
+    // Supports all 24 upstream GVEC cursors with dynamic DocumentInfo hotspots,
+    // an 8-slot static sprite cache, and a dedicated pre-rasterized animated frame-strip VMO
+    // (zero per-tick re-rasterization, invalidated cleanly on Retina scale_q16 changes).
     align 4
     ensure_cursor_rendered:
         do
@@ -2356,7 +2643,7 @@ region text, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(sc_q: u64, slot_idx: u64, pack_ptr: u64, pack_len: u64, surf: u8[blit.BlitSurface.SIZE], entry: u8[vector.PackEntry.SIZE], spec: u8[vector.RenderSpec.SIZE]), align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(sc_q: u64, slot_idx: u64, pack_ptr: u64, pack_len: u64, hx_px: u64, hy_px: u64, fcnt: u64, fbytes: u64, t_ms: u64, tot_ms: u64, fi: u64, anim_ok: u64, surf: u8[blit.BlitSurface.SIZE], entry: u8[vector.PackEntry.SIZE], spec: u8[vector.RenderSpec.SIZE], doc_info: u8[vector.DocumentInfo.SIZE], timing: u8[vector.FrameTiming.SIZE]), align 16
                 kind:32 := a0:32
                 if kind >=u pstate.CURSOR_KIND_COUNT then
                     kind = proto.CURSOR_DEFAULT
@@ -2371,11 +2658,12 @@ region text, align=16
                 // Fast path: already active at current scale
                 if a0:32 == a1:32 then
                     if a2:32 == kind:32 then
+                        invoke update_cursor_animation_state
                         goto .done
                     end
                 end
 
-                // If scale changed (or first run), invalidate all 8 cache slots & recompute cursor_w/h
+                // If scale changed (or first run), invalidate static & animated caches & recompute cursor_w/h
                 if a0:32 ~= a1:32 then
                     addr @t1, cursor_cache_kinds
                     a3 = 0
@@ -2387,7 +2675,27 @@ region text, align=16
                     addr @t1, cursor_cache_next
                     a3 = 0
                     mem32[t1] = a3:32
+
+                    // Invalidate & release animated cursor frame VMO cleanly on scale change
+                    addr @t1, anim_cur
+                    a0 = mem64[t1 + AnimCursorCache.vmo]
+                    a1 = mem64[t1 + AnimCursorCache.va]
+                    a2 = mem64[t1 + AnimCursorCache.bytes]
+                    a3 = 0
+                    mem64[t1 + AnimCursorCache.vmo] = a3
+                    mem64[t1 + AnimCursorCache.va] = a3
+                    mem64[t1 + AnimCursorCache.bytes] = a3
+                    mem32[t1 + AnimCursorCache.frame_count] = a3:32
+                    mem32[t1 + AnimCursorCache.scale_q16] = a3:32
+                    movi @a4, 0xFFFFFFFF
+                    mem32[t1 + AnimCursorCache.kind] = a4:32
+                    invoke pstate.unmap_and_close_vmo
+
+                    addr @t0, pstate.comp
+                    a0 = mem64[stack + frame.sc_q]
                     mem32[t0 + pstate.CompositorState.rendered_cursor_scale] = a0:32
+                    movi @a4, 0xFFFFFFFF
+                    mem32[t0 + pstate.CompositorState.rendered_cursor_kind] = a4:32
 
                     a1 := a0
                     a0 = pstate.CURSOR_LOGICAL_PT
@@ -2406,54 +2714,82 @@ region text, align=16
                     cpx:32 = mem32[t0 + pstate.CompositorState.cursor_w]
                 end
 
-                // Check 8-entry cursor sprite cache
+                // 1. Check Animated Cursor Cache HIT!
+                addr @t1, anim_cur
+                a0:32 = mem32[t1 + AnimCursorCache.kind]
+                if a0:32 == kind:32 then
+                    a1:32 = mem32[t1 + AnimCursorCache.scale_q16]
+                    a2 = mem64[stack + frame.sc_q]
+                    if a1:32 == a2:32 then
+                        a1:32 = mem32[t1 + AnimCursorCache.frame_count]
+                        if a1:32 >u 1 then
+                            a2 = mem64[t1 + AnimCursorCache.va]
+                            if a2 ~= 0 then
+                                // Restart cleanly at frame 0 with fresh monotonic start_ns
+                                invoke usys.u_clock_monotonic
+                                addr @t1, anim_cur
+                                mem64[t1 + AnimCursorCache.start_ns] = r0
+                                a0 = 0
+                                mem32[t1 + AnimCursorCache.frame_idx] = a0:32
+
+                                addr @t0, pstate.comp
+                                a0 = mem64[t1 + AnimCursorCache.va]
+                                mem64[t0 + pstate.CompositorState.active_cursor_ptr] = a0
+                                a0:32 = mem32[t1 + AnimCursorCache.cpx]
+                                mem32[t0 + pstate.CompositorState.cursor_active_stride] = a0:32
+                                a0:32 = mem32[t1 + AnimCursorCache.hx_px]
+                                mem32[t0 + pstate.CompositorState.cursor_hot_x] = a0:32
+                                a0:32 = mem32[t1 + AnimCursorCache.hy_px]
+                                mem32[t0 + pstate.CompositorState.cursor_hot_y] = a0:32
+                                a0 = 1
+                                mem32[t0 + pstate.CompositorState.cursor_active_anim] = a0:32
+                                mem32[t0 + pstate.CompositorState.rendered_cursor_kind] = kind:32
+                                goto .log_and_sync
+                            end
+                        end
+                    end
+                end
+
+                // 2. Check 8-entry Static Cursor Sprite Cache HIT!
                 a0 = 0
                 addr @t1, cursor_cache_kinds
                 while a0 <u CURSOR_CACHE_SLOTS do
                     a1:32 = mem32[t1 + a0 * 4]
                     if a1:32 == kind:32 then
-                        // Cache HIT!
-                        addr @a2, cursor_cache_rendered
-                        rendered = mem8[a2 + a0]
                         slot_px := a0
                         movi @a2, pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX * 4
                         slot_px *= a2
                         addr @a2, cursor_cache_pixels
                         slot_px += a2
-                        goto .commit_active
+
+                        addr @a2, cursor_cache_hx_px
+                        a3:32 = mem32[a2 + a0 * 4]
+                        addr @a2, cursor_cache_hy_px
+                        a4:32 = mem32[a2 + a0 * 4]
+
+                        addr @t0, pstate.comp
+                        mem64[t0 + pstate.CompositorState.active_cursor_ptr] = slot_px
+                        t1 = pstate.CURSOR_MAX_PX
+                        mem32[t0 + pstate.CompositorState.cursor_active_stride] = t1:32
+                        mem32[t0 + pstate.CompositorState.cursor_hot_x] = a3:32
+                        mem32[t0 + pstate.CompositorState.cursor_hot_y] = a4:32
+                        t1 = 0
+                        mem32[t0 + pstate.CompositorState.cursor_active_anim] = t1:32
+                        mem32[t0 + pstate.CompositorState.rendered_cursor_kind] = kind:32
+                        goto .log_and_sync
                     end
                     a0 += 1
                 end
 
-                // Cache MISS: allocate next round-robin slot
-                addr @t1, cursor_cache_next
-                a0:32 = mem32[t1]
-                mem64[stack + frame.slot_idx] = a0
-                a1 := a0
-                a1 += 1
-                a1 &= (CURSOR_CACHE_SLOTS - 1)
-                mem32[t1] = a1:32
-
-                slot_px := a0
-                movi @a2, pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX * 4
-                slot_px *= a2
-                addr @a2, cursor_cache_pixels
-                slot_px += a2
-
-                // Zero slot pixel buffer
-                a1 = 0
-                movi @a2, pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX * 4
-                t0 = 0
-                while a1 <u a2 do
-                    mem64[slot_px + a1] = t0
-                    a1 += 8
-                end
-
+                // 3. Cache MISS: look up GVEC asset in icons.gvp (fallback core_icons.gvp)
                 scr_vmo = 0
                 scr_va = 0
                 rendered = 0
+                t0 = 0
+                mem64[stack + frame.hx_px] = t0
+                mem64[stack + frame.hy_px] = t0
+                mem64[stack + frame.anim_ok] = t0
 
-                // Prefer icons.gvp (has all 24 cursors), fallback to core_icons.gvp
                 addr @a0, name_full_icons_gvp
                 invoke grd1_find
                 if r0 == 0 then
@@ -2461,39 +2797,33 @@ region text, align=16
                     invoke grd1_find
                 end
                 if r0 == 0 then
-                    goto .fallback
+                    goto .alloc_static_fallback
                 end
                 mem64[stack + frame.pack_ptr] = r0
                 mem64[stack + frame.pack_len] = r1
 
                 a0 := kind
                 invoke cursor_meta_lookup
-                a3 := r1                    // name_len (must read r1 before writing a2/rdx on sysv_x64!)
-                a2 := r0                    // name_ptr
+                a3 := r1                        // name_len (must read r1 before writing a2/rdx on sysv_x64!)
+                a2 := r0                        // name_ptr
                 a0 = mem64[stack + frame.pack_ptr]
                 a1 = mem64[stack + frame.pack_len]
                 addr_stack @a4, frame.entry
                 invoke vector.pack_find
                 if r0 ~= vector.ERR_OK then
-                    goto .fallback
+                    goto .alloc_static_fallback
                 end
 
-                // Allocate temporary 512 KiB scratch VMO for GVEC rasterizer
+                // Allocate temporary 512 KiB scratch VMO for GVEC inspect/frame_at/rasterization
                 movi @a0, CURSOR_SCRATCH_BYTES
                 invoke rt.alloc_rw_vmo
                 if r0 == 0 then
-                    goto .fallback
+                    goto .alloc_static_fallback
                 end
                 scr_va := r0
                 scr_vmo := r1
 
-                addr_stack @a0, frame.surf
-                a1 := slot_px
-                a2 := cpx
-                a3 := cpx
-                a4 = pstate.CURSOR_MAX_PX
-                invoke blit.surface_init
-
+                // Populate RenderSpec
                 addr_stack @t0, frame.spec
                 addr_stack @a1, frame.entry
                 t1 = mem64[a1 + vector.PackEntry.payload_ptr]
@@ -2519,17 +2849,263 @@ region text, align=16
                 t1 = 0
                 mem64[t0 + vector.RenderSpec.out_diag] = t1
 
-                addr_stack @a0, frame.surf
-                addr_stack @a1, frame.spec
-                invoke vector.render
+                // Inspect GVEC metadata (real canvas dimensions, hotspot, and frame_count!)
+                addr_stack @a0, frame.spec
+                addr_stack @a1, frame.doc_info
+                invoke vector.inspect
                 if r0 == vector.ERR_OK then
-                    a0 := slot_px
-                    movi @a1, pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX
-                    invoke blit.premul_buffer
-                    rendered = 1
+                    addr_stack @a0, frame.doc_info
+                    a1 := cpx
+                    a2 := kind
+                    a3 = mem64[stack + frame.sc_q]
+                    invoke compute_gvec_hotspot_px
+                    mem64[stack + frame.hx_px] = r0
+                    mem64[stack + frame.hy_px] = r1
+
+                    // Check if animated (frame_count > 1)
+                    addr_stack @t0, frame.doc_info
+                    a0:32 = mem32[t0 + vector.DocumentInfo.frame_count]
+                    if a0:32 >u 1 then
+                        if a0:32 >u CURSOR_ANIM_MAX_FRAMES then
+                            a0 = CURSOR_ANIM_MAX_FRAMES
+                        end
+                        mem64[stack + frame.fcnt] = a0
+
+                        // frame_bytes = cpx * cpx * 4; need_bytes = align_up(fcnt * frame_bytes, 4096)
+                        a1 := cpx
+                        a1 *= cpx
+                        a1 <<= 2
+                        mem64[stack + frame.fbytes] = a1
+
+                        a2 := a0
+                        a2 *= a1
+                        a2 += 4095
+                        movi @t1, typ.PAGE_MASK
+                        a2 &= t1                        // need_bytes
+
+                        // Allocate or reuse single RW VmObj for all pre-rasterized animation frames
+                        addr @t1, anim_cur
+                        a3 = mem64[t1 + AnimCursorCache.va]
+                        a4 = mem64[t1 + AnimCursorCache.bytes]
+                        if a3 == 0 then
+                            goto .need_anim_alloc
+                        elseif a4 <u a2 then
+                        .need_anim_alloc:
+                            mem64[stack + frame.slot_idx] = a2      // save need_bytes
+                            a0 = mem64[t1 + AnimCursorCache.vmo]
+                            a1 = mem64[t1 + AnimCursorCache.va]
+                            a2 = mem64[t1 + AnimCursorCache.bytes]
+                            a3 = 0
+                            mem64[t1 + AnimCursorCache.vmo] = a3
+                            mem64[t1 + AnimCursorCache.va] = a3
+                            mem64[t1 + AnimCursorCache.bytes] = a3
+                            mem32[t1 + AnimCursorCache.frame_count] = a3:32
+                            movi @a4, 0xFFFFFFFF
+                            mem32[t1 + AnimCursorCache.kind] = a4:32
+                            invoke pstate.unmap_and_close_vmo
+
+                            a0 = mem64[stack + frame.slot_idx]
+                            invoke rt.alloc_rw_vmo
+                            if r0 == 0 then
+                                goto .alloc_static_fallback
+                            end
+                            addr @t1, anim_cur
+                            mem64[t1 + AnimCursorCache.va] = r0
+                            mem64[t1 + AnimCursorCache.vmo] = r1
+                            a2 = mem64[stack + frame.slot_idx]
+                            mem64[t1 + AnimCursorCache.bytes] = a2
+                        end
+
+                        // Invalidate prior cached kind before overwriting frame strip buffer
+                        addr @t1, anim_cur
+                        a0 = 0
+                        mem32[t1 + AnimCursorCache.frame_count] = a0:32
+                        movi @a0, 0xFFFFFFFF
+                        mem32[t1 + AnimCursorCache.kind] = a0:32
+
+                        // Zero frame strip buffer (fcnt * frame_bytes)
+                        a0 = mem64[t1 + AnimCursorCache.va]
+                        a1 = mem64[stack + frame.fcnt]
+                        a2 = mem64[stack + frame.fbytes]
+                        a1 *= a2
+                        invoke mem.zero
+
+                        // Pre-rasterize EVERY frame once & record exact per-frame delays via vector.frame_at!
+                        t0 = 0
+                        mem64[stack + frame.t_ms] = t0
+                        mem64[stack + frame.tot_ms] = t0
+                        mem64[stack + frame.fi] = t0
+                        t0 = 1
+                        mem64[stack + frame.anim_ok] = t0
+
+                        a0 = 0
+                        a1 = mem64[stack + frame.fcnt]
+                        while a0 <u a1 do
+                            // Query frame delay via vector.frame_at(&spec, t_ms, &timing)
+                            addr_stack @a0, frame.spec
+                            a1 = mem64[stack + frame.t_ms]
+                            addr_stack @a2, frame.timing
+                            invoke vector.frame_at
+                            if r0 == vector.ERR_OK then
+                                addr_stack @t0, frame.timing
+                                a2:32 = mem32[t0 + vector.FrameTiming.delay_ms]
+                                if a2:32 <u CURSOR_ANIM_MIN_MS then
+                                    a2 = CURSOR_ANIM_DEFAULT_MS
+                                end
+                                a3:32 = mem32[t0 + vector.FrameTiming.next_change_ms]
+                                a4 = mem64[stack + frame.t_ms]
+                                if a3 <=u a4 then
+                                    a3 := a4
+                                    a3 += a2
+                                end
+                                mem64[stack + frame.t_ms] = a3
+                            else
+                                a2 = CURSOR_ANIM_DEFAULT_MS
+                                a3 = mem64[stack + frame.t_ms]
+                                a3 += a2
+                                mem64[stack + frame.t_ms] = a3
+                            end
+
+                            a4 = mem64[stack + frame.fi]
+                            addr @t1, anim_cur
+                            t1 += AnimCursorCache.frame_delays
+                            mem32[t1 + a4 * 4] = a2:32
+                            a3 = mem64[stack + frame.tot_ms]
+                            a3 += a2
+                            mem64[stack + frame.tot_ms] = a3
+
+                            // frame_ptr = anim_cur.va + fi * frame_bytes
+                            addr @t1, anim_cur
+                            slot_px = mem64[t1 + AnimCursorCache.va]
+                            a2 = mem64[stack + frame.fbytes]
+                            a4 *= a2
+                            slot_px += a4
+
+                            addr_stack @a0, frame.surf
+                            a1 := slot_px
+                            a2 := cpx
+                            a3 := cpx
+                            a4 := cpx
+                            invoke blit.surface_init
+
+                            addr_stack @a0, frame.surf
+                            addr_stack @a1, frame.spec
+                            a2 = 0
+                            a3 = mem64[stack + frame.fi]
+                            invoke vector.render_at
+                            if r0 ~= vector.ERR_OK then
+                                t0 = 0
+                                mem64[stack + frame.anim_ok] = t0
+                                break
+                            end
+
+                            // Premultiply frame pixels for BLIT_FLAG_PREMUL compositing
+                            a0 := slot_px
+                            a1 := cpx
+                            a1 *= cpx
+                            invoke blit.premul_buffer
+
+                            a0 = mem64[stack + frame.fi]
+                            a0 += 1
+                            mem64[stack + frame.fi] = a0
+                            a1 = mem64[stack + frame.fcnt]
+                        end
+
+                        a0 = mem64[stack + frame.anim_ok]
+                        if a0 ~= 0 then
+                            // Release temporary rasterizer scratch VMO immediately
+                            a0 := scr_vmo
+                            a1 := scr_va
+                            movi @a2, CURSOR_SCRATCH_BYTES
+                            invoke pstate.unmap_and_close_vmo
+
+                            invoke usys.u_clock_monotonic
+                            addr @t1, anim_cur
+                            mem64[t1 + AnimCursorCache.start_ns] = r0
+                            mem32[t1 + AnimCursorCache.kind] = kind:32
+                            a0 = mem64[stack + frame.sc_q]
+                            mem32[t1 + AnimCursorCache.scale_q16] = a0:32
+                            mem32[t1 + AnimCursorCache.cpx] = cpx:32
+                            a0 = mem64[stack + frame.fcnt]
+                            mem32[t1 + AnimCursorCache.frame_count] = a0:32
+                            a0 = 0
+                            mem32[t1 + AnimCursorCache.frame_idx] = a0:32
+                            a0 = mem64[stack + frame.tot_ms]
+                            mem32[t1 + AnimCursorCache.total_ms] = a0:32
+                            a0 = mem64[stack + frame.hx_px]
+                            mem32[t1 + AnimCursorCache.hx_px] = a0:32
+                            a0 = mem64[stack + frame.hy_px]
+                            mem32[t1 + AnimCursorCache.hy_px] = a0:32
+
+                            addr @t0, pstate.comp
+                            a0 = mem64[t1 + AnimCursorCache.va]
+                            mem64[t0 + pstate.CompositorState.active_cursor_ptr] = a0
+                            mem32[t0 + pstate.CompositorState.cursor_active_stride] = cpx:32
+                            a0 = mem64[stack + frame.hx_px]
+                            mem32[t0 + pstate.CompositorState.cursor_hot_x] = a0:32
+                            a0 = mem64[stack + frame.hy_px]
+                            mem32[t0 + pstate.CompositorState.cursor_hot_y] = a0:32
+                            a0 = 1
+                            mem32[t0 + pstate.CompositorState.cursor_active_anim] = a0:32
+                            mem32[t0 + pstate.CompositorState.rendered_cursor_kind] = kind:32
+                            goto .log_and_sync
+                        end
+                    end
+                else
+                    // inspect failed -> compute fallback table hotspot in case render still succeeds
+                    a0 = 0
+                    a1 := cpx
+                    a2 := kind
+                    a3 = mem64[stack + frame.sc_q]
+                    invoke compute_gvec_hotspot_px
+                    mem64[stack + frame.hx_px] = r0
+                    mem64[stack + frame.hy_px] = r1
                 end
 
-            .fallback:
+                // 4. Static GVEC render into next round-robin static cache slot
+            .alloc_static_fallback:
+                addr @t1, cursor_cache_next
+                a0:32 = mem32[t1]
+                mem64[stack + frame.slot_idx] = a0
+                a1 := a0
+                a1 += 1
+                a1 &= (CURSOR_CACHE_SLOTS - 1)
+                mem32[t1] = a1:32
+
+                slot_px := a0
+                movi @a2, pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX * 4
+                slot_px *= a2
+                addr @a2, cursor_cache_pixels
+                slot_px += a2
+
+                // Zero slot pixel buffer
+                a1 = 0
+                movi @a2, pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX * 4
+                t0 = 0
+                while a1 <u a2 do
+                    mem64[slot_px + a1] = t0
+                    a1 += 8
+                end
+
+                if scr_va ~= 0 then
+                    addr_stack @a0, frame.surf
+                    a1 := slot_px
+                    a2 := cpx
+                    a3 := cpx
+                    a4 = pstate.CURSOR_MAX_PX
+                    invoke blit.surface_init
+
+                    addr_stack @a0, frame.surf
+                    addr_stack @a1, frame.spec
+                    invoke vector.render
+                    if r0 == vector.ERR_OK then
+                        a0 := slot_px
+                        movi @a1, pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX
+                        invoke blit.premul_buffer
+                        rendered = 1
+                    end
+                end
+
                 a0 := scr_vmo
                 a1 := scr_va
                 movi @a2, CURSOR_SCRATCH_BYTES
@@ -2540,42 +3116,35 @@ region text, align=16
                     a1 := kind
                     a2 := slot_px
                     invoke draw_fallback_cursor
+                    t0 = 0
+                    mem64[stack + frame.hx_px] = t0
+                    mem64[stack + frame.hy_px] = t0
                 end
 
-                // Record newly populated cache slot
+                // Record newly populated static cache slot + per-slot scaled hotspot
                 a0 = mem64[stack + frame.slot_idx]
                 addr @t1, cursor_cache_kinds
                 mem32[t1 + a0 * 4] = kind:32
                 addr @t1, cursor_cache_rendered
                 mem8[t1 + a0] = rendered
+                a1 = mem64[stack + frame.hx_px]
+                addr @t1, cursor_cache_hx_px
+                mem32[t1 + a0 * 4] = a1:32
+                a2 = mem64[stack + frame.hy_px]
+                addr @t1, cursor_cache_hy_px
+                mem32[t1 + a0 * 4] = a2:32
 
-            .commit_active:
-                if rendered == 0 then
-                    // Fallback geometric arrow tip is at (0, 0)
-                    addr @t0, pstate.comp
-                    t1 = 0
-                    mem32[t0 + pstate.CompositorState.cursor_hot_x] = t1:32
-                    mem32[t0 + pstate.CompositorState.cursor_hot_y] = t1:32
-                else
-                    // Scale exact hotspot (hx, hy) to physical px
-                    a0 := kind
-                    invoke cursor_hotspot_pt
-                    a0 := r0
-                    scr_vmo := r1               // save hy_pt across scale_q16
-                    a1 = mem64[stack + frame.sc_q]
-                    invoke math.scale_q16
-                    addr @t0, pstate.comp
-                    mem32[t0 + pstate.CompositorState.cursor_hot_x] = r0:32
-                    a0 := scr_vmo
-                    a1 = mem64[stack + frame.sc_q]
-                    invoke math.scale_q16
-                    addr @t0, pstate.comp
-                    mem32[t0 + pstate.CompositorState.cursor_hot_y] = r0:32
-                end
-
+                addr @t0, pstate.comp
                 mem64[t0 + pstate.CompositorState.active_cursor_ptr] = slot_px
+                t1 = pstate.CURSOR_MAX_PX
+                mem32[t0 + pstate.CompositorState.cursor_active_stride] = t1:32
+                mem32[t0 + pstate.CompositorState.cursor_hot_x] = a1:32
+                mem32[t0 + pstate.CompositorState.cursor_hot_y] = a2:32
+                t1 = 0
+                mem32[t0 + pstate.CompositorState.cursor_active_anim] = t1:32
                 mem32[t0 + pstate.CompositorState.rendered_cursor_kind] = kind:32
 
+            .log_and_sync:
                 // Log cursor switch beacon
                 addr @a0, str_cur_log_pfx
                 invoke pstate.log_cstr
@@ -2583,6 +3152,191 @@ region text, align=16
                 invoke pstate.log_u64_dec
                 addr @a0, str_cur_nl
                 invoke pstate.log_cstr
+
+                // Arm/cancel one-shot animation timer strictly per static vs animated cursor
+                invoke update_cursor_animation_state
+            .done:
+            end
+            ret
+        end
+
+    // tick_cursor_animation(req_id: u64, status: i32)
+    // Invoked on KEY_CURSOR_ANIM_TIMER completion: strictly gates on status == err.OK,
+    // cursor_anim_armed != 0, and req_id == cursor_anim_timer_id before mutating any state;
+    // then advances animated cursor frame from monotonic clock, damages ONLY the cursor rect,
+    // and re-arms ONLY while an animated cursor remains active.
+    align 4
+    tick_cursor_animation:
+        do
+            let kind @ abi.s0, fcnt @ abi.s1, el_ms @ abi.s2, tot_ms @ abi.s3, cyc_ms @ abi.s4, fi @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+
+            // Gate 1: ignore canceled or errored completions (e.g. ERR_CANCELED from SYS_PORT_CANCEL)
+            a1 = sext32(a1)
+            if a1 ~= err.OK then
+                ret
+            end
+            // Gate 2: ignore stale completions when no animation timer is armed
+            addr @t0, pstate.comp
+            t1:32 = mem32[t0 + pstate.CompositorState.cursor_anim_armed]
+            if t1:32 == 0 then
+                ret
+            end
+            // Gate 3: ignore stale completions whose req_id does not match the armed timer ID
+            t1 = mem64[t0 + pstate.CompositorState.cursor_anim_timer_id]
+            if a0 ~= t1 then
+                ret
+            end
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rem_ms: u64, old_idx: u64), align 16
+                addr @t0, pstate.comp
+                t1 = 0
+                mem32[t0 + pstate.CompositorState.cursor_anim_armed] = t1:32
+                mem64[t0 + pstate.CompositorState.cursor_anim_timer_id] = t1
+
+                // Re-check effective cursor kind; if changed, switch cleanly & damage cursor rect
+                invoke pstate.resolve_effective_cursor
+                kind:32 := r0:32
+                addr @t0, pstate.comp
+                a0:32 = mem32[t0 + pstate.CompositorState.rendered_cursor_kind]
+                if kind:32 ~= a0:32 then
+                    a0 := kind
+                    invoke ensure_cursor_rendered
+                    addr @t0, pstate.comp
+                    a0 = smem32[t0 + pstate.CompositorState.pointer_px_x]
+                    a1 = smem32[t0 + pstate.CompositorState.cursor_hot_x]
+                    a0 -= a1
+                    a1 = smem32[t0 + pstate.CompositorState.pointer_px_y]
+                    a2 = smem32[t0 + pstate.CompositorState.cursor_hot_y]
+                    a1 -= a2
+                    a2:32 = mem32[t0 + pstate.CompositorState.cursor_w]
+                    a3:32 = mem32[t0 + pstate.CompositorState.cursor_h]
+                    invoke pstate.add_dirty_px
+                    goto .done
+                end
+
+                // If static cursor is now active, do NOT damage or re-arm (strict 0% idle CPU!)
+                t1:32 = mem32[t0 + pstate.CompositorState.cursor_active_anim]
+                if t1:32 == 0 then
+                    goto .done
+                end
+
+                addr @t1, anim_cur
+                a0:32 = mem32[t1 + AnimCursorCache.kind]
+                if a0:32 ~= kind:32 then
+                    goto .done
+                end
+                fcnt:32 = mem32[t1 + AnimCursorCache.frame_count]
+                if fcnt <=u 1 then
+                    goto .done
+                end
+                a0 = mem64[t1 + AnimCursorCache.va]
+                if a0 == 0 then
+                    goto .done
+                end
+                a0:32 = mem32[t1 + AnimCursorCache.frame_idx]
+                mem64[stack + frame.old_idx] = a0
+
+                // Compute drift-free monotonic elapsed ms since animation start
+                invoke usys.u_clock_monotonic
+                addr @t1, anim_cur
+                t0 = mem64[t1 + AnimCursorCache.start_ns]
+                if r0 >u t0 then
+                    a0 := r0
+                    a0 -= t0
+                    movi @a1, NS_PER_MS
+                    invoke math.divide_unsigned_64
+                    el_ms := r0
+                else
+                    el_ms = 0
+                end
+
+                addr @t1, anim_cur
+                tot_ms:32 = mem32[t1 + AnimCursorCache.total_ms]
+                if tot_ms == 0 then
+                    tot_ms := fcnt
+                    a0 = CURSOR_ANIM_DEFAULT_MS
+                    tot_ms *= a0
+                end
+
+                // cyc_ms = el_ms % tot_ms
+                a0 := el_ms
+                a1 := tot_ms
+                invoke math.divide_unsigned_64
+                t0 := r0
+                t0 *= tot_ms
+                cyc_ms := el_ms
+                cyc_ms -= t0
+
+                // Locate exact frame index & remaining delay until next change
+                fi = 0
+                a2 = CURSOR_ANIM_DEFAULT_MS
+                mem64[stack + frame.rem_ms] = a2
+                addr @t1, anim_cur
+                t1 += AnimCursorCache.frame_delays
+                while fi <u fcnt do
+                    a0:32 = mem32[t1 + fi * 4]
+                    if a0 <u CURSOR_ANIM_MIN_MS then
+                        a0 = CURSOR_ANIM_DEFAULT_MS
+                    end
+                    if cyc_ms <u a0 then
+                        a0 -= cyc_ms
+                        mem64[stack + frame.rem_ms] = a0
+                        break
+                    end
+                    cyc_ms -= a0
+                    fi += 1
+                end
+                if fi >=u fcnt then
+                    fi = 0
+                end
+
+                // Avoid firing an empty duplicate tick if timer woke <= 8ms before frame boundary
+                a0 = mem64[stack + frame.old_idx]
+                if fi == a0 then
+                    a1 = mem64[stack + frame.rem_ms]
+                    if a1 <=u 8 then
+                        fi += 1
+                        if fi >=u fcnt then
+                            fi = 0
+                        end
+                        addr @t1, anim_cur
+                        t1 += AnimCursorCache.frame_delays
+                        a2:32 = mem32[t1 + fi * 4]
+                        mem64[stack + frame.rem_ms] = a2
+                    end
+                end
+
+                // Advance active frame pointer (zero re-rasterization!)
+                addr @t1, anim_cur
+                mem32[t1 + AnimCursorCache.frame_idx] = fi:32
+                a0:32 = mem32[t1 + AnimCursorCache.cpx]
+                a1 := a0
+                a1 *= a0
+                a1 <<= 2
+                a1 *= fi
+                a2 = mem64[t1 + AnimCursorCache.va]
+                a2 += a1
+
+                addr @t0, pstate.comp
+                mem64[t0 + pstate.CompositorState.active_cursor_ptr] = a2
+                mem32[t0 + pstate.CompositorState.cursor_active_stride] = a0:32
+
+                // Mark ONLY the cursor bounding rect damaged!
+                a0 = smem32[t0 + pstate.CompositorState.pointer_px_x]
+                a1 = smem32[t0 + pstate.CompositorState.cursor_hot_x]
+                a0 -= a1
+                a1 = smem32[t0 + pstate.CompositorState.pointer_px_y]
+                a2 = smem32[t0 + pstate.CompositorState.cursor_hot_y]
+                a1 -= a2
+                a2:32 = mem32[t0 + pstate.CompositorState.cursor_w]
+                a3:32 = mem32[t0 + pstate.CompositorState.cursor_h]
+                invoke pstate.add_dirty_px
+
+                // Re-arm one-shot timer for exact next frame delay
+                a0 = mem64[stack + frame.rem_ms]
+                invoke arm_cursor_anim_timer
             .done:
             end
             ret
@@ -5550,7 +6304,10 @@ region text, align=16
                     t1:32 = mem32[t0 + pstate.CompositorState.cursor_h]
                     mem32[a1 + surface.RetinaBlitSpec.src_height] = t1:32
                     mem32[a1 + surface.RetinaBlitSpec.dst_height] = t1:32
-                    t1 = pstate.CURSOR_MAX_PX
+                    t1:32 = mem32[t0 + pstate.CompositorState.cursor_active_stride]
+                    if t1 == 0 then
+                        t1 = pstate.CURSOR_MAX_PX
+                    end
                     mem32[a1 + surface.RetinaBlitSpec.src_stride_px] = t1:32
 
                     a2 = smem32[t0 + pstate.CompositorState.pointer_px_x]

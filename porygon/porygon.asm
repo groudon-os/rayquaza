@@ -75,7 +75,7 @@ contract handle_shell_messages
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 7168
+    stack_max 7680
     stack_net 0
 end
 
@@ -2200,6 +2200,10 @@ region text, exec, align=16
                     mem32[t0 + pstate.CompositorState.retry_timer_armed] = t1:32
                 elseif a0 == pstate.KEY_ANIM_TIMER then
                     invoke anim.tick
+                elseif a0 == pstate.KEY_CURSOR_ANIM_TIMER then
+                    a0 = mem64[ev_p + ipc.PortEvent.req_id]
+                    a1 = smem32[ev_p + ipc.PortEvent.status]
+                    invoke comp.tick_cursor_animation
                 elseif a0 >=u pstate.KEY_CLIENT_BASE then
                     a0 -= pstate.KEY_CLIENT_BASE
                     if a0 <u pstate.MAX_SURFACES then
