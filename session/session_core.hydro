@@ -48,6 +48,8 @@ export struct DesktopConfig
     onboarding_complete: u32
     clock_24h:           u32
     dnd_enabled:         u32
+    dock_icon_size:      u32
+    text_scale:          u32
     _pad:                u32
 end
 
@@ -225,6 +227,8 @@ region text
         cfg.onboarding_complete = 0
         cfg.clock_24h = 1
         cfg.dnd_enabled = 0
+        cfg.dock_icon_size = 48
+        cfg.text_scale = 0
         cfg._pad = 0
     end
 
@@ -333,6 +337,16 @@ region text
                     if ev.int_val ~= 0 then cfg.clock_24h = 1 else cfg.clock_24h = 0 end
                 elseif streq(kp, kl, "dnd_enabled", 11) then
                     if ev.int_val ~= 0 then cfg.dnd_enabled = 1 else cfg.dnd_enabled = 0 end
+                elseif streq(kp, kl, "dock_icon_size", 14) then
+                    local sz: i64 = ev.int_val
+                    if sz < 36 then sz = 36 end
+                    if sz > 64 then sz = 64 end
+                    cfg.dock_icon_size = sz as u32
+                elseif streq(kp, kl, "text_scale", 10) then
+                    local ts: i64 = ev.int_val
+                    if ts < 0 then ts = 0 end
+                    if ts > 2 then ts = 2 end
+                    cfg.text_scale = ts as u32
                 end
             end
         end
@@ -408,6 +422,23 @@ region text
                 changed = 1
             end
         end
+        if req.dock_icon_size ~= 0xFFFFFFFF then
+            local sz: u32 = req.dock_icon_size
+            if sz < 36 then sz = 36 end
+            if sz > 64 then sz = 64 end
+            if cfg.dock_icon_size ~= sz then
+                cfg.dock_icon_size = sz
+                changed = 1
+            end
+        end
+        if req.text_scale ~= 0xFFFFFFFF then
+            local ts: u32 = req.text_scale
+            if ts > 2 then ts = 2 end
+            if cfg.text_scale ~= ts then
+                cfg.text_scale = ts
+                changed = 1
+            end
+        end
         return changed
     end
 
@@ -423,6 +454,8 @@ region text
         req.onboarding_done = cfg.onboarding_complete
         req.clock_24h = cfg.clock_24h
         req.dnd_enabled = cfg.dnd_enabled
+        req.dock_icon_size = cfg.dock_icon_size
+        req.text_scale = cfg.text_scale
     end
 
     export function format_desktop_toml(cfg: *const DesktopConfig, dst: *u8, cap: u64): u64
@@ -471,6 +504,10 @@ region text
         pos = append_bool(dst, cap, pos, cfg.dnd_enabled)
         pos = append_str(dst, cap, pos, "\nhot_corners = ", 15)
         pos = append_u32(dst, cap, pos, cfg.hot_corners)
+        pos = append_str(dst, cap, pos, "\ndock_icon_size = ", 18)
+        pos = append_u32(dst, cap, pos, cfg.dock_icon_size)
+        pos = append_str(dst, cap, pos, "\ntext_scale = ", 14)
+        pos = append_u32(dst, cap, pos, cfg.text_scale)
         pos = append_str(dst, cap, pos, "\n", 1)
         return pos
     end

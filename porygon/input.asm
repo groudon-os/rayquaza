@@ -167,11 +167,19 @@ contract handle_overview_click
     stack_net 0
 end
 
+contract update_dock_intellihide
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 384
+    stack_net 0
+end
+
 contract drain_hardware_input
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 1024
+    stack_max 1152
     stack_net 0
 end
 
@@ -319,7 +327,17 @@ region text, align=16
                                     if t0:32 == proto.ANCHOR_TOP then
                                         a5 = 1
                                     elseif t0:32 == proto.ANCHOR_BOTTOM then
-                                        a5 = 1
+                                        // Skip hit-testing ANCHOR_BOTTOM dock when fully slid off-screen
+                                        addr @t1, pstate.comp
+                                        t0 = smem32[t1 + pstate.CompositorState.dock_slide_target]
+                                        if t0 >s 0 then
+                                            t1 = smem32[t1 + pstate.CompositorState.dock_slide_px]
+                                            if t1 <s t0 then
+                                                a5 = 1
+                                            end
+                                        else
+                                            a5 = 1
+                                        end
                                     end
                                 end
                             end
@@ -769,6 +787,7 @@ region text, align=16
 
                     a0 := slotp
                     invoke pstate.send_configure
+                    invoke update_dock_intellihide
                     invoke pstate.mark_full_repaint
                     invoke pstate.broadcast_window_list
                 end
@@ -1216,6 +1235,7 @@ region text, align=16
                     i += 1
                 end
 
+                invoke update_dock_intellihide
                 invoke pstate.mark_full_repaint
                 invoke pstate.broadcast_window_list
             end
@@ -1745,6 +1765,233 @@ region text, align=16
             ret
         end
 
+    // update_dock_intellihide() — evaluates dock intellihide (maximized or overlapping windows on
+    // active workspace, DPI-scaled bottom-edge reveal hotspot, hover over dock, overview visibility)
+    // and drives smooth 200ms PROP_DOCK_SLIDE animation whenever target_slide changes.
+    align 4
+    update_dock_intellihide:
+        do
+            let dock_slotp @ abi.s0, hidden_px @ abi.s1, should_hide @ abi.s2, sc_q @ abi.s3, i @ abi.s4, limit_pt @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+
+            addr @t0, pstate.comp
+            t1:32 = mem32[t0 + pstate.CompositorState.dock_intellihide]
+            if t1:32 == 0 then
+                ret
+            end
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(dock_x0: u64, dock_x1: u64, clear_pt: u64), align 16
+                addr @t0, pstate.comp
+                sc_q:32 = mem32[t0 + pstate.CompositorState.scale_q16]
+
+                // Find active ANCHOR_BOTTOM panel
+                dock_slotp = 0
+                i = 0
+                while i <u pstate.MAX_SURFACES do
+                    a0 := i
+                    invoke pstate.slot_ptr
+                    t0:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
+                    if t0:32 >=u 2 then
+                        t0:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                        if t0:32 == proto.ROLE_PANEL then
+                            t0:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
+                            if t0:32 == proto.ANCHOR_BOTTOM then
+                                dock_slotp := r0
+                                break
+                            end
+                        end
+                    end
+                    i += 1
+                end
+                if dock_slotp == 0 then
+                    goto .done
+                end
+
+                // Compute hidden_px = scale_q16_min1(exclusive_zone + 12, sc_q)
+                a0:32 = mem32[dock_slotp + pstate.SurfaceSlot.exclusive_zone]
+                if a0:32 == 0 then
+                    a0 = 74
+                end
+                a0 += 12
+                a1 := sc_q
+                invoke math.scale_q16_min1
+                hidden_px := r0
+
+                should_hide = 0
+
+                // Keep dock visible in Multitasking View or when panel holds key grab
+                addr @t0, pstate.comp
+                t1:32 = mem32[t0 + pstate.CompositorState.overview_active]
+                if t1:32 ~= 0 then
+                    goto .apply
+                end
+                t1:32 = mem32[dock_slotp + pstate.SurfaceSlot.surface_flags]
+                t1 &= proto.FLAG_KEY_GRAB
+                if t1 ~= 0 then
+                    goto .apply
+                end
+
+                // Keep dock visible if pointer is within DPI-scaled bottom-edge reveal strip (4 pt)
+                a0 = 4
+                a1 := sc_q
+                invoke math.scale_q16_min1
+                addr @t0, pstate.comp
+                a2:32 = mem32[t0 + pstate.CompositorState.screen_h]
+                if a2 >u r0 then
+                    a2 -= r0
+                else
+                    a2 = 0
+                end
+                a3 = smem32[t0 + pstate.CompositorState.pointer_px_y]
+                if a3 >=s a2 then
+                    goto .apply
+                end
+
+                // Compute dock clearance in pt (used for hover band & overlap detection)
+                invoke pstate.dock_clearance_pt
+                if r0 == 0 then
+                    r0 = 82
+                end
+                mem64[stack + frame.clear_pt] = r0
+
+                // Keep dock visible while pointer is hovering over the visible dock capsule
+                addr @t0, pstate.comp
+                a0 = smem32[t0 + pstate.CompositorState.dock_slide_px]
+                if a0 <s hidden_px then
+                    a0 = smem32[dock_slotp + pstate.SurfaceSlot.x]
+                    a1 := sc_q
+                    invoke math.scale_q16
+                    mem64[stack + frame.dock_x0] = r0
+                    a0 = smem32[dock_slotp + pstate.SurfaceSlot.x]
+                    t1 = smem32[dock_slotp + pstate.SurfaceSlot.width]
+                    a0 += t1
+                    a1 := sc_q
+                    invoke math.scale_q16
+                    mem64[stack + frame.dock_x1] = r0
+
+                    a0 = mem64[stack + frame.clear_pt]
+                    a1 := sc_q
+                    invoke math.scale_q16_min1
+                    addr @t0, pstate.comp
+                    a2:32 = mem32[t0 + pstate.CompositorState.screen_h]
+                    if a2 >u r0 then
+                        a2 -= r0
+                    else
+                        a2 = 0
+                    end
+                    a3 = smem32[t0 + pstate.CompositorState.pointer_px_y]
+                    if a3 >=s a2 then
+                        a4 = smem32[t0 + pstate.CompositorState.pointer_px_x]
+                        t1 = mem64[stack + frame.dock_x0]
+                        if a4 >=s t1 then
+                            t1 = mem64[stack + frame.dock_x1]
+                            if a4 <s t1 then
+                                goto .apply
+                            end
+                        end
+                    end
+                end
+
+                // Hide if any visible non-minimized ROLE_WINDOW on active workspace is maximized
+                // or actually overlaps the dock capsule rect ([dock_x + 12, dock_x + dock_w - 12) x [screen_h - ez, screen_h))
+                addr @t0, pstate.comp
+                a0:32 = mem32[t0 + pstate.CompositorState.screen_h]
+                a1 := sc_q
+                invoke math.px_to_pt
+                limit_pt := r0
+                t1:32 = mem32[dock_slotp + pstate.SurfaceSlot.exclusive_zone]
+                if t1:32 == 0 then
+                    t1 = 74
+                end
+                if limit_pt >s t1 then
+                    limit_pt -= t1
+                else
+                    limit_pt = 0
+                end
+                a0 = smem32[dock_slotp + pstate.SurfaceSlot.x]
+                a0 += 12
+                mem64[stack + frame.dock_x0] = a0
+                a0 = smem32[dock_slotp + pstate.SurfaceSlot.x]
+                t1 = smem32[dock_slotp + pstate.SurfaceSlot.width]
+                a0 += t1
+                a0 -= 12
+                mem64[stack + frame.dock_x1] = a0
+
+                i = 0
+                while i <u pstate.MAX_SURFACES do
+                    a0 := i
+                    invoke pstate.slot_ptr
+                    t0:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
+                    if t0:32 >=u 2 then
+                        t0:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                        if t0:32 == proto.ROLE_WINDOW then
+                            addr @t1, pstate.comp
+                            a1:32 = mem32[t1 + pstate.CompositorState.active_workspace]
+                            a2:32 = mem32[r0 + pstate.SurfaceSlot.workspace]
+                            if a1:32 == a2:32 then
+                                a1:32 = mem32[r0 + pstate.SurfaceSlot.states]
+                                a2 := a1
+                                a2 &= proto.STATE_MINIMIZED
+                                if a2 == 0 then
+                                    a2 := a1
+                                    a2 &= proto.STATE_MAXIMIZED
+                                    if a2 ~= 0 then
+                                        should_hide = 1
+                                        break
+                                    end
+                                    a2 = smem32[r0 + pstate.SurfaceSlot.y]
+                                    a3 = smem32[r0 + pstate.SurfaceSlot.height]
+                                    a2 += a3
+                                    if a2 >s limit_pt then
+                                        a3 = smem32[r0 + pstate.SurfaceSlot.x]
+                                        a4 = mem64[stack + frame.dock_x1]
+                                        if a3 <s a4 then
+                                            a4 = smem32[r0 + pstate.SurfaceSlot.width]
+                                            a3 += a4
+                                            a4 = mem64[stack + frame.dock_x0]
+                                            if a3 >s a4 then
+                                                should_hide = 1
+                                                break
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    i += 1
+                end
+
+            .apply:
+                if should_hide ~= 0 then
+                    a3 := hidden_px
+                else
+                    a3 = 0
+                end
+                // Keep panel_visible = 1 while dock_slide_px < hidden_px (or showing)
+                addr @t0, pstate.comp
+                a2 = smem32[t0 + pstate.CompositorState.dock_slide_px]
+                if a3 == 0 then
+                    t1 = 1
+                    mem32[dock_slotp + pstate.SurfaceSlot.panel_visible] = t1:32
+                elseif a2 <s hidden_px then
+                    t1 = 1
+                    mem32[dock_slotp + pstate.SurfaceSlot.panel_visible] = t1:32
+                end
+
+                t1 = smem32[t0 + pstate.CompositorState.dock_slide_target]
+                if a3 ~= t1 then
+                    a0 = anim.PROP_DOCK_SLIDE
+                    a1 = -1
+                    movi @a4, anim.ANIM_DOCK_SLIDE_NS
+                    invoke anim.start
+                end
+            .done:
+            end
+            ret
+        end
+
     // drain_hardware_input() — drains DEV_OP_INPUT_READ batches, routes pointer/keyboard/hotkeys
     align 4
     drain_hardware_input:
@@ -1958,89 +2205,8 @@ region text, align=16
                                 end
                             end
 
-                            addr @a2, pstate.comp
-                            // Intellihide bottom-edge reveal: pushing pointer to screen_h - 3 temporarily reveals hidden ANCHOR_BOTTOM dock!
-                            a3:32 = mem32[a2 + pstate.CompositorState.dock_intellihide]
-                            if a3:32 ~= 0 then
-                                a3:32 = mem32[a2 + pstate.CompositorState.overview_active]
-                                if a3:32 == 0 then
-                                    a4:32 = mem32[a2 + pstate.CompositorState.screen_h]
-                                    a5 = mem64[stack + frame.pxy]
-                                    t0 := a4
-                                    if t0 >u 3 then
-                                        t0 -= 3
-                                    end
-                                    if a5 >=s t0 then
-                                        a0 = 0
-                                        while a0 <u pstate.MAX_SURFACES do
-                                            mem64[stack + frame.snap_m] = a0
-                                            invoke pstate.slot_ptr
-                                            t1:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
-                                            if t1:32 >=u 2 then
-                                                t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
-                                                if t1:32 == proto.ROLE_PANEL then
-                                                    t1:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
-                                                    if t1:32 == proto.ANCHOR_BOTTOM then
-                                                        t1:32 = mem32[r0 + pstate.SurfaceSlot.panel_visible]
-                                                        if t1:32 == 0 then
-                                                            t1 = 1
-                                                            mem32[r0 + pstate.SurfaceSlot.panel_visible] = t1:32
-                                                            invoke pstate.mark_full_repaint
-                                                        end
-                                                    end
-                                                end
-                                            end
-                                            a0 = mem64[stack + frame.snap_m]
-                                            a0 += 1
-                                        end
-                                    else
-                                        // Tuck dock back away when leaving bottom zone while a window is maximized
-                                        addr @a2, pstate.comp
-                                        t1:32 = mem32[a2 + pstate.CompositorState.has_maximized]
-                                        if t1:32 ~= 0 then
-                                            a0 = 110
-                                            a1 := sc_q
-                                            invoke math.scale_q16_min1
-                                            addr @a2, pstate.comp
-                                            a4:32 = mem32[a2 + pstate.CompositorState.screen_h]
-                                            if a4 >u r0 then
-                                                a4 -= r0
-                                            else
-                                                a4 = 0
-                                            end
-                                            a5 = mem64[stack + frame.pxy]
-                                            if a5 <s a4 then
-                                                a0 = 0
-                                                while a0 <u pstate.MAX_SURFACES do
-                                                    mem64[stack + frame.snap_m] = a0
-                                                    invoke pstate.slot_ptr
-                                                    t1:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
-                                                    if t1:32 >=u 2 then
-                                                        t1:32 = mem32[r0 + pstate.SurfaceSlot.role]
-                                                        if t1:32 == proto.ROLE_PANEL then
-                                                            t1:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
-                                                            if t1:32 == proto.ANCHOR_BOTTOM then
-                                                                t1:32 = mem32[r0 + pstate.SurfaceSlot.panel_visible]
-                                                                if t1:32 ~= 0 then
-                                                                    t1:32 = mem32[r0 + pstate.SurfaceSlot.surface_flags]
-                                                                    t1 &= proto.FLAG_KEY_GRAB
-                                                                    if t1 == 0 then
-                                                                        t1 = 0
-                                                                        mem32[r0 + pstate.SurfaceSlot.panel_visible] = t1:32
-                                                                        invoke pstate.mark_full_repaint
-                                                                    end
-                                                                end
-                                                            end
-                                                        end
-                                                    end
-                                                    a0 = mem64[stack + frame.snap_m]
-                                                    a0 += 1
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
-                            end
+                            // Smooth DPI-scaled dock intellihide (bottom-edge reveal + overlap detection)
+                            invoke update_dock_intellihide
 
                             addr @a2, pstate.comp
                             a3:32 = mem32[a2 + pstate.CompositorState.overview_active]

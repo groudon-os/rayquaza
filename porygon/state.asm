@@ -229,8 +229,10 @@ struct CompositorState, layout=c
     drag_ghost_x:        i32        // +0x284  last drawn drag ghost physical X
     drag_ghost_y:        i32        // +0x288  last drawn drag ghost physical Y
     drag_ghost_valid:    u32        // +0x28C  1 if drag ghost was drawn in last frame
+    dock_slide_px:       i32        // +0x290  0 = visible, >0 = slid downward off bottom edge (px)
+    dock_slide_target:   i32        // +0x294  target slide offset (px) for PROP_DOCK_SLIDE
 end
-assert CompositorState.SIZE == 0x290
+assert CompositorState.SIZE == 0x298
 assert CompositorState.ALIGN == 8
 
 // ============================================================================
@@ -1351,7 +1353,7 @@ region text, align=16
             ret
         end
 
-    // dock_clearance_pt() -> ret0 = DOCK_CLEARANCE_PT if an ANCHOR_BOTTOM panel is active, else 0
+    // dock_clearance_pt() -> ret0 = slot.exclusive_zone + 8 (fallback 82) if an ANCHOR_BOTTOM panel is active, else 0
     align 4
     dock_clearance_pt:
         do
@@ -1366,7 +1368,12 @@ region text, align=16
                     if t0:32 == proto.ROLE_PANEL then
                         t0:32 = mem32[slotp + SurfaceSlot.anchor]
                         if t0:32 == proto.ANCHOR_BOTTOM then
-                            r0 = DOCK_CLEARANCE_PT
+                            r0:32 = mem32[slotp + SurfaceSlot.exclusive_zone]
+                            if r0:32 == 0 then
+                                r0 = 82
+                            else
+                                r0 += 8
+                            end
                             ret
                         end
                     end

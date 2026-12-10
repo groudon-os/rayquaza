@@ -3121,7 +3121,7 @@ on_prefs:
             mem64[stack + frame.l2] = a2
             t0 = mem64[stack + frame.l2]
             mem64[stack + frame.e0] = t0
-            t0 = 40
+            t0 = 48
             t0:32 := t0:32
             t1 := t0
             t0 = mem64[stack + frame.e0]

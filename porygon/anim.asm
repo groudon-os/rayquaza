@@ -20,11 +20,13 @@ ANIM_FRAME_NS          = 16000000           // 16 ms (~60 Hz)
 ANIM_WIN_OPEN_NS       = 120000000          // 120 ms subtle window open scale-in
 ANIM_WS_SLIDE_NS       = 160000000          // 160 ms workspace slide
 ANIM_OVERVIEW_NS       = 160000000          // 160 ms Multitasking View transition
+ANIM_DOCK_SLIDE_NS     = 200000000          // 200 ms smooth dock intellihide slide
 
 PROP_NONE              = 0
 PROP_WIN_OPEN          = 1                  // target_slot = surface slot, 0..65536
 PROP_WS_SLIDE          = 2                  // target_slot = -1, +/-screen_w -> 0 px
 PROP_OVERVIEW          = 3                  // target_slot = -1, 0..65536
+PROP_DOCK_SLIDE        = 4                  // target_slot = -1, 0..hidden_px (px)
 
 struct AnimTrack, layout=c
     active:            u32                  // +0x00  0=free, 1=running
@@ -68,11 +70,19 @@ contract arm_timer_if_needed
     stack_net 0
 end
 
+contract mark_dock_band_dirty
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 96
+    stack_net 0
+end
+
 contract start
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 224
+    stack_max 256
     stack_net 0
 end
 
@@ -80,7 +90,7 @@ contract tick
     inputs    none
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 224
+    stack_max 288
     stack_net 0
 end
 
@@ -184,6 +194,37 @@ region text, align=16
             ret
         end
 
+    // mark_dock_band_dirty() — marks bottom dock band dirty for smooth dock slide without full repaint
+    align 4
+    mark_dock_band_dirty:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            frame save abi.lr, align 16
+                invoke pstate.dock_clearance_pt
+                a0 := r0
+                if a0 == 0 then
+                    a0 = 82
+                end
+                a0 += 64
+                addr @t0, pstate.comp
+                a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
+                invoke math.scale_q16_min1
+                a3 := r0
+                addr @t0, pstate.comp
+                t1:32 = mem32[t0 + pstate.CompositorState.screen_h]
+                if a3 >u t1 then
+                    a3 := t1
+                end
+                a1 := t1
+                a1 -= a3
+                a0 = 0
+                a2:32 = mem32[t0 + pstate.CompositorState.screen_w]
+                invoke pstate.add_dirty_px
+            end
+            ret
+        end
+
     // start(prop: u32, target_slot: i32, start_val: i32, end_val: i32, duration_ns: u64)
     align 4
     start:
@@ -251,6 +292,9 @@ region text, align=16
                     mem32[t0 + pstate.CompositorState.ws_slide_px] = sval:32
                 elseif prop == PROP_OVERVIEW then
                     mem32[t0 + pstate.CompositorState.overview_anim_q16] = sval:32
+                elseif prop == PROP_DOCK_SLIDE then
+                    mem32[t0 + pstate.CompositorState.dock_slide_px] = sval:32
+                    mem32[t0 + pstate.CompositorState.dock_slide_target] = eval:32
                 elseif prop == PROP_WIN_OPEN then
                     if tslot >=s 0 then
                         if tslot <s pstate.MAX_SURFACES then
@@ -264,7 +308,11 @@ region text, align=16
                 addr @t0, pstate.comp
                 t1 = 1
                 mem32[t0 + pstate.CompositorState.anim_active] = t1:32
-                invoke pstate.mark_full_repaint
+                if prop == PROP_DOCK_SLIDE then
+                    invoke mark_dock_band_dirty
+                else
+                    invoke pstate.mark_full_repaint
+                end
                 invoke arm_timer_if_needed
             end
             ret
@@ -277,9 +325,12 @@ region text, align=16
             let now_ns @ abi.s0, i @ abi.s1, tr @ abi.s2, still @ abi.s3, cval @ abi.s4, prop @ abi.s5
             let a0 @ abi.arg0, a1 @ abi.arg1, r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, align 16
-                addr @t0, pstate.comp
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(need_full: u64, dock_dirty: u64), align 16
                 t1 = 0
+                mem64[stack + frame.need_full] = t1
+                mem64[stack + frame.dock_dirty] = t1
+
+                addr @t0, pstate.comp
                 mem32[t0 + pstate.CompositorState.anim_timer_armed] = t1:32
                 // Default ws_slide_px = 0, overview_anim_q16 = SCALE_ONE when no track overrides them
                 mem32[t0 + pstate.CompositorState.ws_slide_px] = t1:32
@@ -334,9 +385,19 @@ region text, align=16
                         addr @t0, pstate.comp
                         if prop == PROP_WS_SLIDE then
                             mem32[t0 + pstate.CompositorState.ws_slide_px] = cval:32
+                            t1 = 1
+                            mem64[stack + frame.need_full] = t1
                         elseif prop == PROP_OVERVIEW then
                             mem32[t0 + pstate.CompositorState.overview_anim_q16] = cval:32
+                            t1 = 1
+                            mem64[stack + frame.need_full] = t1
+                        elseif prop == PROP_DOCK_SLIDE then
+                            mem32[t0 + pstate.CompositorState.dock_slide_px] = cval:32
+                            t1 = 1
+                            mem64[stack + frame.dock_dirty] = t1
                         elseif prop == PROP_WIN_OPEN then
+                            t1 = 1
+                            mem64[stack + frame.need_full] = t1
                             a0 = smem32[tr + AnimTrack.target_slot]
                             if a0 >=s 0 then
                                 if a0 <s pstate.MAX_SURFACES then
@@ -360,7 +421,15 @@ region text, align=16
                     t1 = 0
                 end
                 mem32[t0 + pstate.CompositorState.anim_active] = t1:32
-                invoke pstate.mark_full_repaint
+                t0 = mem64[stack + frame.need_full]
+                if t0 ~= 0 then
+                    invoke pstate.mark_full_repaint
+                else
+                    t0 = mem64[stack + frame.dock_dirty]
+                    if t0 ~= 0 then
+                        invoke mark_dock_band_dirty
+                    end
+                end
                 invoke arm_timer_if_needed
             end
             ret

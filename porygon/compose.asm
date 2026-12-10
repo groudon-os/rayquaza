@@ -30,6 +30,7 @@ import "user/rayquaza/porygon/state.asm" as pstate
 // ============================================================================
 
 BLUR_SCRATCH_PX          = 8192       // 32 KiB scratch row (covers up to 8K displays)
+BLUR_CORNER_MAX_PX       = 48         // Max corner radius (px) saved for SDF-masked rounded blur (36 KiB BSS)
 CURSOR_SCRATCH_BYTES     = 524288     // 512 KiB temporary VMO for GVEC cursor rasterization
 CURSOR_CACHE_SLOTS       = 8          // Up to 8 cached cursor sprites at live scale_q16
 RETRY_DELAY_NS           = 8000000    // 8 ms retry timer on ERR_AGAIN backpressure
@@ -188,7 +189,23 @@ contract draw_alttab_overlay
     inputs    abi.arg0
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 1408
+    stack_max 1664
+    stack_net 0
+end
+
+contract blur_rounded_rect
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 512
+    stack_net 0
+end
+
+contract expand_blur_panel_dirty
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
     stack_net 0
 end
 
@@ -212,7 +229,7 @@ contract composite_surface_slot
     inputs    abi.arg0, abi.arg1
     outputs   none
     clobbers  abi.volatile_gp, flags
-    stack_max 1152
+    stack_max 1408
     stack_net 0
 end
 
@@ -302,6 +319,7 @@ region bss, nobits, align=16
     cursor_cache_next:     reserve u32
     cursor_cache_pixels:  reserve u32[CURSOR_CACHE_SLOTS * pstate.CURSOR_MAX_PX * pstate.CURSOR_MAX_PX]
     blur_scratch:         reserve u32[BLUR_SCRATCH_PX]
+    corner_save_buf:      reserve u32[4 * BLUR_CORNER_MAX_PX * BLUR_CORNER_MAX_PX]
     z_order_list:         reserve u32[pstate.MAX_SURFACES]
     present_rects:        reserve u8[(pstate.MAX_DIRTY_RECTS + 4) * devt.RectU32.SIZE]
     present_req:          reserve u8[devt.PresentReq.SIZE]
@@ -2509,6 +2527,305 @@ region text, align=16
             ret
         end
 
+    // blur_rounded_rect(dst_s, rx0, ry0, rx1, ry1, rad_px)
+    // 2-pass DPI-scaled separable box blur inside clipped [rx0..rx1) x [ry0..ry1) with exact
+    // pixel-center SDF corner save/restore so ZERO square blur halos protrude past rounded corners.
+    align 4
+    blur_rounded_rect:
+        do
+            let dst_s @ abi.s0, v @ abi.s1, u @ abi.s2, c @ abi.s3, rad @ abi.s4, r2sq @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(rx0: u64, ry0: u64, rx1: u64, ry1: u64, bx0: u64, by0: u64, bx1: u64, by1: u64, blur_r: u64, stride: u64, pixels: u64, dy2sq: u64), align 16
+                dst_s := a0
+                a1 = sext32(a1)
+                a2 = sext32(a2)
+                a3 = sext32(a3)
+                a4 = sext32(a4)
+                rad:32 := a5:32
+                if a3 <=s a1 then
+                    goto .done
+                end
+                if a4 <=s a2 then
+                    goto .done
+                end
+                mem64[stack + frame.rx0] = a1
+                mem64[stack + frame.ry0] = a2
+                mem64[stack + frame.rx1] = a3
+                mem64[stack + frame.ry1] = a4
+
+                // Clip [rx0..rx1) x [ry0..ry1) against dst_s clip rect
+                t0 = smem32[dst_s + blit.BlitSurface.clip_x0]
+                if a1 <s t0 then
+                    a1 := t0
+                end
+                t0 = smem32[dst_s + blit.BlitSurface.clip_y0]
+                if a2 <s t0 then
+                    a2 := t0
+                end
+                t0 = smem32[dst_s + blit.BlitSurface.clip_x1]
+                if a3 >s t0 then
+                    a3 := t0
+                end
+                t0 = smem32[dst_s + blit.BlitSurface.clip_y1]
+                if a4 >s t0 then
+                    a4 := t0
+                end
+                if a3 <=s a1 then
+                    goto .done
+                end
+                if a4 <=s a2 then
+                    goto .done
+                end
+                mem64[stack + frame.bx0] = a1
+                mem64[stack + frame.by0] = a2
+                mem64[stack + frame.bx1] = a3
+                mem64[stack + frame.by1] = a4
+
+                t0:32 = mem32[dst_s + blit.BlitSurface.stride_px]
+                mem64[stack + frame.stride] = t0
+                t0 = mem64[dst_s + blit.BlitSurface.pixels]
+                mem64[stack + frame.pixels] = t0
+
+                // DPI-scaled blur radius: scale_q16_min1(7, scale_q16) clamped to [4..24]
+                addr @t0, pstate.comp
+                a0 = 7
+                a1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
+                invoke math.scale_q16_min1
+                if r0 <u 4 then
+                    r0 = 4
+                elseif r0 >u 24 then
+                    r0 = 24
+                end
+                mem64[stack + frame.blur_r] = r0
+
+                // Clamp corner radius to [0 .. min(BLUR_CORNER_MAX_PX, rw/2, rh/2)]
+                t0 = mem64[stack + frame.rx1]
+                t1 = mem64[stack + frame.rx0]
+                t0 -= t1
+                t0 >>= 1
+                if rad >u t0 then
+                    rad := t0
+                end
+                t0 = mem64[stack + frame.ry1]
+                t1 = mem64[stack + frame.ry0]
+                t0 -= t1
+                t0 >>= 1
+                if rad >u t0 then
+                    rad := t0
+                end
+                if rad >u BLUR_CORNER_MAX_PX then
+                    rad = BLUR_CORNER_MAX_PX
+                end
+
+                // r2sq = (2 * rad)^2
+                r2sq := rad
+                r2sq <<= 1
+                r2sq *= r2sq
+
+                // 1. Save unblurred corner pixels outside the 4 rounded corner arcs
+                if rad >u 0 then
+                    v = 0
+                    while v <u rad do
+                        t0 := rad
+                        t0 -= v
+                        t0 <<= 1
+                        t0 -= 1
+                        t0 *= t0
+                        mem64[stack + frame.dy2sq] = t0
+
+                        u = 0
+                        while u <u rad do
+                            t0 := rad
+                            t0 -= u
+                            t0 <<= 1
+                            t0 -= 1
+                            t0 *= t0
+                            t1 = mem64[stack + frame.dy2sq]
+                            t0 += t1
+                            if t0 >u r2sq then
+                                c = 0
+                                while c <u 4 do
+                                    // Corner coordinates: 0=TL, 1=TR, 2=BL, 3=BR
+                                    t0 := c
+                                    t0 &= 1
+                                    if t0 == 0 then
+                                        a1 = mem64[stack + frame.rx0]
+                                        a1 += u
+                                    else
+                                        a1 = mem64[stack + frame.rx1]
+                                        a1 -= 1
+                                        a1 -= u
+                                    end
+                                    t0 := c
+                                    t0 &= 2
+                                    if t0 == 0 then
+                                        a2 = mem64[stack + frame.ry0]
+                                        a2 += v
+                                    else
+                                        a2 = mem64[stack + frame.ry1]
+                                        a2 -= 1
+                                        a2 -= v
+                                    end
+
+                                    t0 = mem64[stack + frame.bx0]
+                                    if a1 >=s t0 then
+                                        t0 = mem64[stack + frame.bx1]
+                                        if a1 <s t0 then
+                                            t0 = mem64[stack + frame.by0]
+                                            if a2 >=s t0 then
+                                                t0 = mem64[stack + frame.by1]
+                                                if a2 <s t0 then
+                                                    a3 = mem64[stack + frame.stride]
+                                                    a2 *= a3
+                                                    a2 += a1
+                                                    a4 = mem64[stack + frame.pixels]
+                                                    a5:32 = mem32[a4 + a2 * 4]
+                                                    a0 := c
+                                                    t1 = BLUR_CORNER_MAX_PX
+                                                    a0 *= t1
+                                                    a0 += v
+                                                    a0 *= t1
+                                                    a0 += u
+                                                    addr @t0, corner_save_buf
+                                                    mem32[t0 + a0 * 4] = a5:32
+                                                end
+                                            end
+                                        end
+                                    end
+                                    c += 1
+                                end
+                            end
+                            u += 1
+                        end
+                        v += 1
+                    end
+                end
+
+                // 2. Run 2 passes of separable box blur for smooth Gaussian-like frosted glass
+                a1 = mem64[stack + frame.bx0]
+                a2 = mem64[stack + frame.by0]
+                a3 = mem64[stack + frame.bx1]
+                a4 = mem64[stack + frame.by1]
+                a3 -= a1                        // bw
+                a4 -= a2                        // bh
+                t0 = mem64[stack + frame.stride]
+                t1 := a2
+                t1 *= t0
+                t1 += a1
+                t1 <<= 2
+                a0 = mem64[stack + frame.pixels]
+                a0 += t1
+                a1 := a3                        // width
+                a2 := a4                        // height
+                a3 := t0                        // stride_px
+                a4 = mem64[stack + frame.blur_r]
+                addr @a5, blur_scratch
+                invoke effects.blur_box_separable
+
+                a1 = mem64[stack + frame.bx0]
+                a2 = mem64[stack + frame.by0]
+                a3 = mem64[stack + frame.bx1]
+                a4 = mem64[stack + frame.by1]
+                a3 -= a1                        // bw
+                a4 -= a2                        // bh
+                t0 = mem64[stack + frame.stride]
+                t1 := a2
+                t1 *= t0
+                t1 += a1
+                t1 <<= 2
+                a0 = mem64[stack + frame.pixels]
+                a0 += t1
+                a1 := a3                        // width
+                a2 := a4                        // height
+                a3 := t0                        // stride_px
+                a4 = mem64[stack + frame.blur_r]
+                addr @a5, blur_scratch
+                invoke effects.blur_box_separable
+
+                // 3. Restore saved unblurred pixels outside the 4 rounded corner arcs
+                if rad >u 0 then
+                    v = 0
+                    while v <u rad do
+                        t0 := rad
+                        t0 -= v
+                        t0 <<= 1
+                        t0 -= 1
+                        t0 *= t0
+                        mem64[stack + frame.dy2sq] = t0
+
+                        u = 0
+                        while u <u rad do
+                            t0 := rad
+                            t0 -= u
+                            t0 <<= 1
+                            t0 -= 1
+                            t0 *= t0
+                            t1 = mem64[stack + frame.dy2sq]
+                            t0 += t1
+                            if t0 >u r2sq then
+                                c = 0
+                                while c <u 4 do
+                                    t0 := c
+                                    t0 &= 1
+                                    if t0 == 0 then
+                                        a1 = mem64[stack + frame.rx0]
+                                        a1 += u
+                                    else
+                                        a1 = mem64[stack + frame.rx1]
+                                        a1 -= 1
+                                        a1 -= u
+                                    end
+                                    t0 := c
+                                    t0 &= 2
+                                    if t0 == 0 then
+                                        a2 = mem64[stack + frame.ry0]
+                                        a2 += v
+                                    else
+                                        a2 = mem64[stack + frame.ry1]
+                                        a2 -= 1
+                                        a2 -= v
+                                    end
+
+                                    t0 = mem64[stack + frame.bx0]
+                                    if a1 >=s t0 then
+                                        t0 = mem64[stack + frame.bx1]
+                                        if a1 <s t0 then
+                                            t0 = mem64[stack + frame.by0]
+                                            if a2 >=s t0 then
+                                                t0 = mem64[stack + frame.by1]
+                                                if a2 <s t0 then
+                                                    a0 := c
+                                                    t1 = BLUR_CORNER_MAX_PX
+                                                    a0 *= t1
+                                                    a0 += v
+                                                    a0 *= t1
+                                                    a0 += u
+                                                    addr @t0, corner_save_buf
+                                                    a5:32 = mem32[t0 + a0 * 4]
+                                                    a3 = mem64[stack + frame.stride]
+                                                    a2 *= a3
+                                                    a2 += a1
+                                                    a4 = mem64[stack + frame.pixels]
+                                                    mem32[a4 + a2 * 4] = a5:32
+                                                end
+                                            end
+                                        end
+                                    end
+                                    c += 1
+                                end
+                            end
+                            u += 1
+                        end
+                        v += 1
+                    end
+                end
+            .done:
+            end
+            ret
+        end
+
     // composite_surface_slot(dst_surf_ptr, slot_ptr)
     // Draws shadow (unless FLAG_NO_SHADOW), backdrop blur (if FLAG_BACKDROP_BLUR), and surface via blit_retina.
     align 4
@@ -2555,6 +2872,23 @@ region text, align=16
                 a1 = mem64[stack + frame.sc_q]
                 invoke math.scale_q16_min1
                 px_h := r0
+
+                // Apply smooth intellihide vertical slide offset to ANCHOR_BOTTOM panels (skip when fully off-screen)
+                t0:32 = mem32[slotp + pstate.SurfaceSlot.role]
+                if t0:32 == proto.ROLE_PANEL then
+                    t0:32 = mem32[slotp + pstate.SurfaceSlot.anchor]
+                    if t0:32 == proto.ANCHOR_BOTTOM then
+                        addr @t1, pstate.comp
+                        a0 = smem32[t1 + pstate.CompositorState.dock_slide_px]
+                        a1 = smem32[t1 + pstate.CompositorState.dock_slide_target]
+                        if a1 >s 0 then
+                            if a0 >=s a1 then
+                                goto .done
+                            end
+                        end
+                        px_y += a0
+                    end
+                end
 
                 // Apply active workspace horizontal slide offset to windows & dialogs
                 t0:32 = mem32[slotp + pstate.SurfaceSlot.role]
@@ -2707,25 +3041,30 @@ region text, align=16
                     end
                 end
 
-                // 2. Frosted backdrop blur if FLAG_BACKDROP_BLUR set
+                // 2. Frosted backdrop blur if FLAG_BACKDROP_BLUR set (2-pass DPI-scaled + SDF rounded corner mask)
                 t0 = mem64[stack + frame.sflags]
                 t0 &= proto.FLAG_BACKDROP_BLUR
                 if t0 ~= 0 then
-                    // Default blur region = full surface rect
-                    a0 := px_x
-                    a1 := px_y
-                    a2 := px_x
-                    a2 += px_w
-                    a3 := px_y
-                    a3 += px_h
+                    // Default blur region = full surface rect with surface corner radius
+                    a1 := px_x
+                    a2 := px_y
+                    a3 := px_x
+                    a3 += px_w
+                    a4 := px_y
+                    a4 += px_h
+                    a5 = mem64[stack + frame.rad_px]
 
-                    // For ANCHOR_BOTTOM panels (Pelipper dock), blur ONLY the floating dock capsule
-                    // region (bottom 64..6 pt, inset 4 pt horizontally) so transparent tooltip/menu headroom has ZERO blur halo!
+                    // For ANCHOR_BOTTOM panels (Pelipper dock), blur ONLY the dynamic floating dock capsule
+                    // (top = dst_y + dst_h - scale(exclusive_zone), bottom = dst_y + dst_h - scale(8pt),
+                    // horizontal inset = scale(12pt)) matching Pelipper's live dock_icon_size geometry!
                     t0:32 = mem32[slotp + pstate.SurfaceSlot.role]
                     if t0:32 == proto.ROLE_PANEL then
                         t0:32 = mem32[slotp + pstate.SurfaceSlot.anchor]
                         if t0:32 == proto.ANCHOR_BOTTOM then
-                            a0 = 64
+                            a0:32 = mem32[slotp + pstate.SurfaceSlot.exclusive_zone]
+                            if a0:32 <u 24 then
+                                a0 = 74
+                            end
                             a1 = mem64[stack + frame.sc_q]
                             invoke math.scale_q16_min1
                             t1 := px_y
@@ -2735,69 +3074,53 @@ region text, align=16
                             else
                                 t1 := px_y
                             end
+                            if t1 <s px_y then
+                                t1 := px_y
+                            end
                             mem64[stack + frame.bl_spec + 0] = t1       // cap_y0
 
-                            a0 = 6
+                            a0 = 8
                             a1 = mem64[stack + frame.sc_q]
                             invoke math.scale_q16_min1
                             t1 := px_y
                             t1 += px_h
-                            if t1 >s r0 then
-                                t1 -= r0
-                            end
+                            t1 -= r0
                             mem64[stack + frame.bl_spec + 8] = t1       // cap_y1
 
-                            a0 = 4
+                            a0 = 12
                             a1 = mem64[stack + frame.sc_q]
                             invoke math.scale_q16_min1
                             t0 := r0
-                            a0 := px_x
-                            a0 += t0
-                            a2 := px_x
-                            a2 += px_w
-                            a2 -= t0
-                            a1 = mem64[stack + frame.bl_spec + 0]
-                            a3 = mem64[stack + frame.bl_spec + 8]
+                            a1 := px_x
+                            a1 += t0
+                            a3 := px_x
+                            a3 += px_w
+                            a3 -= t0
+                            if a3 <=s a1 then
+                                a1 := px_x
+                                a3 := px_x
+                                a3 += px_w
+                            end
+                            mem64[stack + frame.bl_spec + 16] = a1      // cap_x0
+                            mem64[stack + frame.bl_spec + 24] = a3      // cap_x1
+
+                            a0:32 = mem32[slotp + pstate.SurfaceSlot.corner_radius]
+                            if a0:32 == 0 then
+                                a0 = 14
+                            end
+                            a1 = mem64[stack + frame.sc_q]
+                            invoke math.scale_q16_min1
+                            a5 := r0
+
+                            a1 = mem64[stack + frame.bl_spec + 16]      // cap_x0
+                            a2 = mem64[stack + frame.bl_spec + 0]       // cap_y0
+                            a3 = mem64[stack + frame.bl_spec + 24]      // cap_x1
+                            a4 = mem64[stack + frame.bl_spec + 8]       // cap_y1
                         end
                     end
 
-                    // Clamp blur box against dst_s clip rect
-                    t0:32 = mem32[dst_s + blit.BlitSurface.clip_x0]
-                    if a0 <s t0 then
-                        a0 := t0
-                    end
-                    t0:32 = mem32[dst_s + blit.BlitSurface.clip_y0]
-                    if a1 <s t0 then
-                        a1 := t0
-                    end
-                    t0:32 = mem32[dst_s + blit.BlitSurface.clip_x1]
-                    if a2 >s t0 then
-                        a2 := t0
-                    end
-                    t0:32 = mem32[dst_s + blit.BlitSurface.clip_y1]
-                    if a3 >s t0 then
-                        a3 := t0
-                    end
-                    if a2 >s a0 then
-                        if a3 >s a1 then
-                            a2 -= a0        // bw
-                            a3 -= a1        // bh
-                            // ptr = dst_s.pixels + (a1 * stride_px + a0) * 4
-                            t0:32 = mem32[dst_s + blit.BlitSurface.stride_px]
-                            t1 := a1
-                            t1 *= t0
-                            t1 += a0
-                            t1 <<= 2
-                            a0 = mem64[dst_s + blit.BlitSurface.pixels]
-                            a0 += t1
-                            a1 := a2        // width
-                            a2 := a3        // height
-                            a3 := t0        // stride_px
-                            a4 = 10         // blur radius
-                            addr @a5, blur_scratch
-                            invoke effects.blur_box_separable
-                        end
-                    end
+                    a0 := dst_s
+                    invoke blur_rounded_rect
                 end
 
                 // 3. Blit active surface buffer via surface.blit_retina
@@ -4008,50 +4331,18 @@ region text, align=16
                 a0 := dst_s
                 invoke effects.draw_elevation_shadow
 
-                // 2. Frosted backdrop blur inside clipped card bounds
-                a0 = mem64[stack + frame.cx]
-                a1 = mem64[stack + frame.cy]
-                a2 := a0
-                t0 = mem64[stack + frame.cw]
-                a2 += t0
+                // 2. Frosted 2-pass DPI-scaled SDF-masked rounded backdrop blur inside card bounds
+                a0 := dst_s
+                a1 = mem64[stack + frame.cx]
+                a2 = mem64[stack + frame.cy]
                 a3 := a1
-                t0 = mem64[stack + frame.ch]
+                t0 = mem64[stack + frame.cw]
                 a3 += t0
-                t0:32 = mem32[dst_s + blit.BlitSurface.clip_x0]
-                if a0 <s t0 then
-                    a0 := t0
-                end
-                t0:32 = mem32[dst_s + blit.BlitSurface.clip_y0]
-                if a1 <s t0 then
-                    a1 := t0
-                end
-                t0:32 = mem32[dst_s + blit.BlitSurface.clip_x1]
-                if a2 >s t0 then
-                    a2 := t0
-                end
-                t0:32 = mem32[dst_s + blit.BlitSurface.clip_y1]
-                if a3 >s t0 then
-                    a3 := t0
-                end
-                if a2 >s a0 then
-                    if a3 >s a1 then
-                        a2 -= a0
-                        a3 -= a1
-                        t0:32 = mem32[dst_s + blit.BlitSurface.stride_px]
-                        t1 := a1
-                        t1 *= t0
-                        t1 += a0
-                        t1 <<= 2
-                        a0 = mem64[dst_s + blit.BlitSurface.pixels]
-                        a0 += t1
-                        a1 := a2
-                        a2 := a3
-                        a3 := t0
-                        a4 = 10
-                        addr @a5, blur_scratch
-                        invoke effects.blur_box_separable
-                    end
-                end
+                a4 := a2
+                t0 = mem64[stack + frame.ch]
+                a4 += t0
+                a5 = mem64[stack + frame.rad]
+                invoke blur_rounded_rect
 
                 // 3. Frosted-glass rounded container card
                 addr_stack @a1, frame.box
@@ -4804,6 +5095,146 @@ region text, align=16
             ret
         end
 
+    // expand_blur_panel_dirty() — if any accumulated dirty rect intersects a visible ROLE_PANEL
+    // with FLAG_BACKDROP_BLUR, append the panel's full bounding rect so 2-pass blur always runs
+    // over the complete capsule and never creates partial-damage cursor-trail seams.
+    align 4
+    expand_blur_panel_dirty:
+        do
+            let s @ abi.s0, orig_cnt @ abi.s1, px0 @ abi.s2, py0 @ abi.s3, px1 @ abi.s4, py1 @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+
+            addr @t0, pstate.comp
+            t1:32 = mem32[t0 + pstate.CompositorState.full_repaint]
+            if t1:32 ~= 0 then
+                ret
+            end
+            t1:32 = mem32[t0 + pstate.CompositorState.dirty_count]
+            if t1:32 == 0 then
+                ret
+            end
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(sc_q: u64, slotp: u64, pw: u64, ph: u64), align 16
+                addr @t0, pstate.comp
+                orig_cnt:32 = mem32[t0 + pstate.CompositorState.dirty_count]
+                t1:32 = mem32[t0 + pstate.CompositorState.scale_q16]
+                mem64[stack + frame.sc_q] = t1
+
+                s = 0
+                while s <u pstate.MAX_SURFACES do
+                    addr @t0, pstate.comp
+                    t1:32 = mem32[t0 + pstate.CompositorState.full_repaint]
+                    if t1:32 ~= 0 then
+                        break
+                    end
+
+                    a0 := s
+                    invoke pstate.slot_ptr
+                    mem64[stack + frame.slotp] = r0
+                    t0:32 = mem32[r0 + pstate.SurfaceSlot.in_use]
+                    if t0:32 >=u 2 then
+                        t0:32 = mem32[r0 + pstate.SurfaceSlot.role]
+                        if t0:32 == proto.ROLE_PANEL then
+                            t0:32 = mem32[r0 + pstate.SurfaceSlot.panel_visible]
+                            if t0:32 ~= 0 then
+                                t0:32 = mem32[r0 + pstate.SurfaceSlot.surface_flags]
+                                t0 &= proto.FLAG_BACKDROP_BLUR
+                                if t0 ~= 0 then
+                                    // Skip ANCHOR_BOTTOM panel when fully slid off-screen
+                                    a4 = 1
+                                    t0:32 = mem32[r0 + pstate.SurfaceSlot.anchor]
+                                    if t0:32 == proto.ANCHOR_BOTTOM then
+                                        addr @t1, pstate.comp
+                                        a0 = smem32[t1 + pstate.CompositorState.dock_slide_px]
+                                        a1 = smem32[t1 + pstate.CompositorState.dock_slide_target]
+                                        if a1 >s 0 then
+                                            if a0 >=s a1 then
+                                                a4 = 0
+                                            end
+                                        end
+                                    end
+                                    if a4 ~= 0 then
+                                        a5 = mem64[stack + frame.slotp]
+                                        a0 = smem32[a5 + pstate.SurfaceSlot.x]
+                                        a1 = mem64[stack + frame.sc_q]
+                                        invoke math.scale_q16
+                                        px0 := r0
+
+                                        a5 = mem64[stack + frame.slotp]
+                                        a0 = smem32[a5 + pstate.SurfaceSlot.y]
+                                        a1 = mem64[stack + frame.sc_q]
+                                        invoke math.scale_q16
+                                        py0 := r0
+
+                                        a5 = mem64[stack + frame.slotp]
+                                        t0:32 = mem32[a5 + pstate.SurfaceSlot.anchor]
+                                        if t0:32 == proto.ANCHOR_BOTTOM then
+                                            addr @t1, pstate.comp
+                                            a0 = smem32[t1 + pstate.CompositorState.dock_slide_px]
+                                            py0 += a0
+                                        end
+
+                                        a5 = mem64[stack + frame.slotp]
+                                        a0:32 = mem32[a5 + pstate.SurfaceSlot.width]
+                                        a1 = mem64[stack + frame.sc_q]
+                                        invoke math.scale_q16_min1
+                                        mem64[stack + frame.pw] = r0
+                                        px1 := px0
+                                        px1 += r0
+
+                                        a5 = mem64[stack + frame.slotp]
+                                        a0:32 = mem32[a5 + pstate.SurfaceSlot.height]
+                                        a1 = mem64[stack + frame.sc_q]
+                                        invoke math.scale_q16_min1
+                                        mem64[stack + frame.ph] = r0
+                                        py1 := py0
+                                        py1 += r0
+
+                                        // Check intersection against dirty_rects[0..orig_cnt)
+                                        a4 = 0
+                                        a5 = 0
+                                        addr @t0, pstate.comp
+                                        t0 += pstate.CompositorState.dirty_rects
+                                        while a5 <u orig_cnt do
+                                            a0 = smem32[t0 + devt.RectU32.x]
+                                            a1 = smem32[t0 + devt.RectU32.y]
+                                            a2:32 = mem32[t0 + devt.RectU32.w]
+                                            a3:32 = mem32[t0 + devt.RectU32.h]
+                                            a2 += a0
+                                            a3 += a1
+                                            if a0 <s px1 then
+                                                if a2 >s px0 then
+                                                    if a1 <s py1 then
+                                                        if a3 >s py0 then
+                                                            a4 = 1
+                                                            break
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                            t0 += devt.RectU32.SIZE
+                                            a5 += 1
+                                        end
+
+                                        if a4 ~= 0 then
+                                            a0 := px0
+                                            a1 := py0
+                                            a2 = mem64[stack + frame.pw]
+                                            a3 = mem64[stack + frame.ph]
+                                            invoke pstate.add_dirty_px
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    s += 1
+                end
+            end
+            ret
+        end
+
     // compose_and_present() — composites dirty regions, notifies clients, submits 2-credit IO_OP_PRESENT
     align 4
     compose_and_present:
@@ -4871,6 +5302,9 @@ region text, align=16
                         a3 = 26
                         invoke pstate.add_dirty_px
                     end
+
+                    // Expand any dirty rect intersecting a frosted backdrop-blur panel to cover the full panel
+                    invoke expand_blur_panel_dirty
                 end
 
                 // Build final present_rects[0..rcnt)

@@ -146,36 +146,46 @@ region text, exec, align=16
     align 4
     send_dock_open:
         do
-            let w_pt @ abi.s0, h_pt @ abi.s1
+            let w_pt @ abi.s0, h_pt @ abi.s1, idle_h @ abi.s2, ex_zone @ abi.s3
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
-            frame save abi.lr, abi.s0, abi.s1, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
                 w_pt:32 := a0:32
                 h_pt:32 := a1:32
-                if h_pt:32 <u core.DOCK_IDLE_H_PT then
-                    h_pt = core.DOCK_IDLE_H_PT
+
+                addr @a0, dstate
+                invoke core.idle_h_pt
+                idle_h:32 := r0:32
+                if h_pt:32 <u idle_h:32 then
+                    h_pt:32 := idle_h:32
                 end
+
+                addr @a0, dstate
+                invoke core.exclusive_zone_pt
+                ex_zone:32 := r0:32
 
                 addr @a0, open_req
                 a1 = proto.OpenRequest.SIZE
                 invoke mem.zero
+
+                addr @a0, dstate
+                invoke core.capsule_h_pt
 
                 addr @t0, open_req
                 t1 = proto.ROLE_PANEL
                 mem32[t0 + proto.OpenRequest.role] = t1:32
                 t1 = proto.ANCHOR_BOTTOM
                 mem32[t0 + proto.OpenRequest.anchor] = t1:32
-                t1 = 0
-                mem32[t0 + proto.OpenRequest.exclusive_zone] = t1:32
+                mem32[t0 + proto.OpenRequest.exclusive_zone] = ex_zone:32
+                t1 = core.DOCK_RADIUS_PT
                 mem32[t0 + proto.OpenRequest.corner_radius] = t1:32
                 mem32[t0 + proto.OpenRequest.width] = w_pt:32
                 mem32[t0 + proto.OpenRequest.height] = h_pt:32
                 mem32[t0 + proto.OpenRequest.min_width] = w_pt:32
-                t1 = core.DOCK_CAPSULE_H_PT
-                mem32[t0 + proto.OpenRequest.min_height] = t1:32
+                mem32[t0 + proto.OpenRequest.min_height] = r0:32
 
                 movi @t1, proto.FLAG_PREMUL_ALPHA | proto.FLAG_NO_SHADOW | proto.FLAG_BACKDROP_BLUR
-                if h_pt >u core.DOCK_IDLE_H_PT then
+                if h_pt:32 >u idle_h:32 then
                     t1 |= proto.FLAG_KEY_GRAB
                 end
                 mem32[t0 + proto.OpenRequest.surface_flags] = t1:32
@@ -232,12 +242,15 @@ region text, exec, align=16
                     mem32[t0 + HostState.wait_configure] = t1:32
                 end
 
-                // Repaint freed desktop area when collapsing back from context menu height
-                if h_pt <=u core.DOCK_IDLE_H_PT then
+                // Repaint freed desktop area when collapsing back from context menu height (preserving exclusive_zone!)
+                if h_pt:32 <=u idle_h:32 then
                     addr @t0, dstate
                     a3:32 = mem32[t0 + core.DockState.visible]
                     a3 &= 1
                     a3 <<= 16
+                    t1 := ex_zone
+                    t1 &= 0xFFFF
+                    a3 |= t1
                     movi @a0, proto.HANDLE_WINDOW
                     a1 = proto.MSG_SET_PANEL_ZONE
                     a2 = 0
@@ -251,19 +264,24 @@ region text, exec, align=16
     align 4
     dispatch_action:
         do
-            let ap @ abi.s0, kind @ abi.s1
+            let ap @ abi.s0, kind @ abi.s1, ci @ abi.s2, ccnt @ abi.s3
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
-            let t0 @ abi.t0
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
                 ap := a0
                 kind:32 = mem32[ap + core.Action.kind]
                 match kind
                 when core.ACTION_SET_VISIBILITY then
-                    // Intellihide: MSG_SET_PANEL_ZONE(exclusive_zone=0 | (visible << 16))
+                    // Intellihide: MSG_SET_PANEL_ZONE(exclusive_zone_pt | (visible << 16))
+                    addr @a0, dstate
+                    invoke core.exclusive_zone_pt
+                    t1 := r0
+                    t1 &= 0xFFFF
                     a3:32 = mem32[ap + core.Action.visible]
                     a3 &= 1
                     a3 <<= 16
+                    a3 |= t1
                     movi @a0, proto.HANDLE_WINDOW
                     a1 = proto.MSG_SET_PANEL_ZONE
                     a2 = 0
@@ -305,11 +323,32 @@ region text, exec, align=16
                     addr @t0, hst
                     t0:32 = mem32[t0 + HostState.has_shell]
                     if t0:32 ~= 0 then
-                        movi @a0, HANDLE_SHELL_CTL
-                        a1 = proto.SHELL_CLOSE_WINDOW
-                        a2 = 0
-                        a3:32 = mem32[ap + core.Action.surface_id]
-                        invoke window.send_header
+                        ccnt:32 = mem32[ap + core.Action.close_count]
+                        if ccnt:32 >u 0 then
+                            if ccnt:32 >u 4 then
+                                ccnt = 4
+                            end
+                            ci = 0
+                            while ci <u ccnt do
+                                t1 := ci
+                                t1 <<= 2
+                                t1 += ap
+                                a3:32 = mem32[t1 + core.Action.close_ids]
+                                if a3:32 ~= 0 then
+                                    movi @a0, HANDLE_SHELL_CTL
+                                    a1 = proto.SHELL_CLOSE_WINDOW
+                                    a2 = 0
+                                    invoke window.send_header
+                                end
+                                ci += 1
+                            end
+                        else
+                            movi @a0, HANDLE_SHELL_CTL
+                            a1 = proto.SHELL_CLOSE_WINDOW
+                            a2 = 0
+                            a3:32 = mem32[ap + core.Action.surface_id]
+                            invoke window.send_header
+                        end
                     end
 
                 when core.ACTION_TOGGLE_OVERVIEW then
@@ -552,10 +591,13 @@ region text, exec, align=16
                             if a2 >u t1 then
                                 a2 := t1
                             end
+                            a3:32 = mem32[t0 + proto.DropEvent.x_q8]
+                            a3 <<= 32
+                            a3 >>>= 40
                             addr @a0, dstate
                             addr @a1, rx_buf
                             a1 += proto.DropEvent.SIZE
-                            addr @a3, act_buf
+                            addr @a4, act_buf
                             invoke core.on_drop
                             if r0 ~= core.ACTION_NONE then
                                 addr @a0, act_buf
@@ -656,6 +698,23 @@ region text, exec, align=16
                     if r0 ~= core.ACTION_NONE then
                         addr @a0, act_buf
                         invoke dispatch_action
+                    end
+                when proto.SHELL_PIN_APP then
+                    if blen >=u proto.LaunchRequest.SIZE then
+                        a2:32 = mem32[t0 + proto.LaunchRequest.path_len]
+                        if a2 >u 64 then
+                            a2 = 64
+                        end
+                        addr @a0, dstate
+                        addr @a1, rx_buf
+                        a1 += proto.LaunchRequest.path
+                        movi @a3, -1
+                        addr @a4, act_buf
+                        invoke core.on_drop
+                        if r0 ~= core.ACTION_NONE then
+                            addr @a0, act_buf
+                            invoke dispatch_action
+                        end
                     end
                 end
                 goto .loop
@@ -759,8 +818,11 @@ region text, exec, align=16
             // 4. Open ANCHOR_BOTTOM floating frosted dock with reserved top headroom
             addr @a0, dstate
             invoke core.desired_width_pt
-            a0 := r0
-            a1 = core.DOCK_IDLE_H_PT
+            ev_cnt := r0
+            addr @a0, dstate
+            invoke core.desired_height_pt
+            a1 := r0
+            a0 := ev_cnt
             invoke send_dock_open
 
             // 5. 0%-Idle-CPU Single-Port Event Loop

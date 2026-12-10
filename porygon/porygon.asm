@@ -728,6 +728,7 @@ region text, exec, align=16
                             a1 &= 1
                             addr @t1, pstate.comp
                             mem32[t1 + pstate.CompositorState.dock_intellihide] = a1:32
+                            invoke inp.update_dock_intellihide
                         end
 
                         if i ~= 0 then
@@ -1173,6 +1174,40 @@ region text, exec, align=16
                             r0 -= a2
                         end
                         mem64[stack + frame.old_va] = r0    // max_bottom = log_scr_h - dock_clear
+
+                        // Clamp resizable ROLE_WINDOW initial size to fit above Pelipper dock & within screen width
+                        t0:32 = mem32[slotp + pstate.SurfaceSlot.surface_flags]
+                        t0 &= proto.FLAG_RESIZABLE
+                        if t0 ~= 0 then
+                            addr @t0, pstate.comp
+                            a2:32 = mem32[t0 + pstate.CompositorState.work_w]
+                            a3 = mem64[stack + frame.old_va]
+                            a1:32 = mem32[t0 + pstate.CompositorState.work_y]
+                            a1 += 4
+                            if a3 >s a1 then
+                                a3 -= a1
+                            else
+                                a3:32 = mem32[t0 + pstate.CompositorState.work_h]
+                            end
+                            t0:32 = mem32[slotp + pstate.SurfaceSlot.width]
+                            if t0 >u a2 then
+                                t1:32 = mem32[slotp + pstate.SurfaceSlot.min_width]
+                                if a2 <u t1 then
+                                    a2 := t1
+                                end
+                                mem32[slotp + pstate.SurfaceSlot.width] = a2:32
+                                mem32[slotp + pstate.SurfaceSlot.saved_width] = a2:32
+                            end
+                            t0:32 = mem32[slotp + pstate.SurfaceSlot.height]
+                            if t0 >u a3 then
+                                t1:32 = mem32[slotp + pstate.SurfaceSlot.min_height]
+                                if a3 <u t1 then
+                                    a3 := t1
+                                end
+                                mem32[slotp + pstate.SurfaceSlot.height] = a3:32
+                                mem32[slotp + pstate.SurfaceSlot.saved_height] = a3:32
+                            end
+                        end
 
                         // Center in work area (above dock clearance) with gentle cascade
                         addr @t0, pstate.comp
@@ -1870,7 +1905,29 @@ region text, exec, align=16
                     mem32[slotp + pstate.SurfaceSlot.exclusive_zone] = a1:32
                     a0 >>= 16
                     a0 &= 1
-                    mem32[slotp + pstate.SurfaceSlot.panel_visible] = a0:32
+                    t0:32 = mem32[slotp + pstate.SurfaceSlot.role]
+                    t1:32 = mem32[slotp + pstate.SurfaceSlot.anchor]
+                    if t0:32 == proto.ROLE_PANEL then
+                        if t1:32 == proto.ANCHOR_BOTTOM then
+                            // Delegate ANCHOR_BOTTOM visibility to unified update_dock_intellihide so pointer hover
+                            // and context-menu collapse never fight over PROP_DOCK_SLIDE!
+                            t0 = 1
+                            mem32[slotp + pstate.SurfaceSlot.panel_visible] = t0:32
+                            addr @t1, pstate.comp
+                            t0:32 = mem32[t1 + pstate.CompositorState.dock_intellihide]
+                            if t0:32 == 0 then
+                                t0 = 0
+                                mem32[t1 + pstate.CompositorState.dock_slide_px] = t0:32
+                                mem32[t1 + pstate.CompositorState.dock_slide_target] = t0:32
+                            else
+                                invoke inp.update_dock_intellihide
+                            end
+                        else
+                            mem32[slotp + pstate.SurfaceSlot.panel_visible] = a0:32
+                        end
+                    else
+                        mem32[slotp + pstate.SurfaceSlot.panel_visible] = a0:32
+                    end
                     invoke pstate.recompute_work_area
                     invoke pstate.mark_full_repaint
 
